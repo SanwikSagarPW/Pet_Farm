@@ -15,7 +15,7 @@ export function PetSelectionScene() {
   const animal = animalId ? getAnimal(animalId) : undefined;
 
   return (
-    <div className="screen-in flex h-full flex-col sky-bg safe-top safe-bottom">
+    <div className="screen-in flex h-full flex-col bg-cream safe-top safe-bottom">
       <header className="flex items-center justify-between px-4">
         <div className="flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 font-display font-black shadow-pop" aria-label={`${stars} stars`}>
           <Icon.Star size={22} /> {stars}
