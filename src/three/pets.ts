@@ -224,16 +224,8 @@ export function buildDog(): PetRig {
 export function buildChick(): PetRig {
   // Stylised chick: round fluffy body, pale belly, layered wing feathers and a little tail fan.
   const r = newRig('chick', 1.0, 0.36);
-  const Y = '#FFD23F', Y2 = '#F7B52C', Y3 = '#FFE97A', O = '#FF9A3C';
-  r.body.add(feather(S(), Y, [0, 0.38, 0], [0.34, 0.32, 0.34]), mesh(S(), Y3, [0, 0.31, 0.12], [0.24, 0.22, 0.2]));
-  // Rows of soft feather tufts on the chest, a stylised touch that catches the light.
-  [[0.2, 4], [0.29, 5], [0.38, 4]].forEach(([y, n], row) => {
-    for (let i = 0; i < n; i++) {
-      const x = (i - (n - 1) / 2) * 0.1;
-      const z = 0.34 * Math.sqrt(Math.max(0.05, 1 - (x / 0.34) ** 2 - ((y - 0.38) / 0.32) ** 2)) + 0.005;
-      r.body.add(mesh(S(), row % 2 ? Y : Y3, [x, y, z], [0.05, 0.034, 0.03], [0.5 - row * 0.2, 0, 0]));
-    }
-  });
+  const Y = '#FFD23F', Y2 = '#F7B52C', O = '#FF9A3C';
+  r.body.add(feather(S(24), Y, [0, 0.38, 0], [0.34, 0.32, 0.34], [0, 0, 0], 1));
   r.tail = pivot(
     [0, 0.42, -0.3],
     mesh(geo.cone(), Y2, [0, 0, -0.03], [0.07, 0.15, 0.05], [-1.2, 0, 0]),
@@ -244,9 +236,7 @@ export function buildChick(): PetRig {
   for (const side of [-1, 1]) {
     const wing = pivot(
       [side * 0.31, 0.45, 0],
-      feather(S(), Y2, [side * 0.02, -0.06, 0], [0.06, 0.15, 0.19]),
-      // Layered feather tips along the wing edge
-      ...[0.1, 0, -0.1].map((z, i) => mesh(S(), '#E9A21C', [side * 0.045, -0.15 - i * 0.012, z], [0.035, 0.07, 0.06])),
+      feather(S(24), Y2, [side * 0.02, -0.06, 0], [0.07, 0.16, 0.2], [0, 0, 0]),
     );
     r.wings.push(wing);
     r.body.add(wing);
@@ -256,13 +246,11 @@ export function buildChick(): PetRig {
   }
   const h = pivot([0, 0.6, 0.04]);
   h.add(
-    feather(S(), Y, [0, 0.15, 0.02], 0.26),
+    feather(S(24), Y, [0, 0.15, 0.02], 0.26, [0, 0, 0], 0.6),
     // A cheeky head tuft and soft cheek fluff
     mesh(geo.cone(), Y, [0, 0.42, 0], [0.04, 0.13, 0.04], [0, 0, 0.1]),
     mesh(geo.cone(), Y, [0.05, 0.4, -0.02], [0.035, 0.1, 0.035], [0, 0, -0.5]),
     mesh(geo.cone(), Y, [-0.05, 0.4, -0.02], [0.035, 0.1, 0.035], [0, 0, 0.6]),
-    mesh(S(), Y3, [0.17, 0.08, 0.1], [0.07, 0.06, 0.06]),
-    mesh(S(), Y3, [-0.17, 0.08, 0.1], [0.07, 0.06, 0.06]),
     mesh(geo.cone(), O, [0, 0.14, 0.29], [0.06, 0.09, 0.05], [Math.PI / 2, 0, 0]),
     blush([0.17, 0.09, 0.19], 0.05),
     blush([-0.17, 0.09, 0.19], 0.05),

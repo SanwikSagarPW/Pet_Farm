@@ -252,114 +252,130 @@ export function furMesh(
   m.add(shells);
   return m;
 }
-// ---- Feathers: overlapping scales with a generated normal map, so light catches every feather. ----
-let featherTextures: { map: THREE.CanvasTexture; normal: THREE.CanvasTexture } | null = null;
-function getFeatherTextures() {
-  if (featherTextures) return featherTextures;
-  const S = 128, cell = 16;
-  const height = document.createElement('canvas');
-  height.width = height.height = S;
-  const hc = height.getContext('2d')!;
-  hc.fillStyle = '#202020';
-  hc.fillRect(0, 0, S, S);
-  // Rows are drawn top to bottom so each row of feathers overlaps the one above it.
-  for (let row = -1; row <= S / cell; row++) {
-    for (let col = -1; col <= S / cell; col++) {
-      const cx = col * cell + (((row % 2) + 2) % 2 ? cell / 2 : 0), cy = row * cell;
-      const g = hc.createRadialGradient(cx, cy + 3, 1, cx, cy + 3, cell * 0.8);
-      g.addColorStop(0, '#ffffff');
-      g.addColorStop(1, '#383838');
-      hc.fillStyle = g;
-      hc.beginPath();
-      hc.ellipse(cx, cy + cell * 0.15, cell * 0.5, cell * 0.85, 0, 0, Math.PI * 2);
-      hc.fill();
-      hc.strokeStyle = 'rgba(255,255,255,0.5)'; // the central shaft of the feather
-      hc.lineWidth = 1.5;
-      hc.beginPath();
-      hc.moveTo(cx, cy - cell * 0.2);
-      hc.lineTo(cx, cy + cell * 0.5);
-      hc.stroke();
-    }
-  }
-  const src = hc.getImageData(0, 0, S, S).data;
-  const h = (x: number, y: number) => src[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255;
+// ---- Feathers: built in the shader from layered 3D noise (no tiling texture, no seams). ----
+// Layers, bottom to top: soft colour patches (fbm), rounded downy feathers (cellular noise,
+// also used as a bump map so light catches each feather), fine down grain, a paler belly,
+// and a fuzzy light rim around the silhouette.
 
-  const normal = document.createElement('canvas');
-  normal.width = normal.height = S;
-  const nc = normal.getContext('2d')!;
-  const nImg = nc.createImageData(S, S);
-  const albedo = document.createElement('canvas');
-  albedo.width = albedo.height = S;
-  const ac = albedo.getContext('2d')!;
-  const aImg = ac.createImageData(S, S);
-  const strength = 3.2;
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const dx = (h(x + 1, y) - h(x - 1, y)) * strength, dy = (h(x, y + 1) - h(x, y - 1)) * strength;
-      const len = Math.hypot(dx, dy, 1);
-      const i = (y * S + x) * 4;
-      nImg.data[i] = (-dx / len * 0.5 + 0.5) * 255;
-      nImg.data[i + 1] = (dy / len * 0.5 + 0.5) * 255;
-      nImg.data[i + 2] = (1 / len * 0.5 + 0.5) * 255;
-      nImg.data[i + 3] = 255;
-      const shade = 225 + 30 * h(x, y); // brighter feather tips, darker gaps between them
-      aImg.data[i] = aImg.data[i + 1] = aImg.data[i + 2] = shade;
-      aImg.data[i + 3] = 255;
-    }
+let featherGradient: THREE.DataTexture | null = null;
+/** Softer 5-step toon ramp so the feather bumps shade gently instead of in hard bands. */
+function softGradient() {
+  if (!featherGradient) {
+    const v = [150, 185, 212, 236, 255];
+    const data = new Uint8Array(v.flatMap((x) => [x, x, x, 255]));
+    featherGradient = new THREE.DataTexture(data, v.length, 1, THREE.RGBAFormat);
+    featherGradient.minFilter = featherGradient.magFilter = THREE.NearestFilter;
+    featherGradient.needsUpdate = true;
   }
-  nc.putImageData(nImg, 0, 0);
-  ac.putImageData(aImg, 0, 0);
-
-  const make = (c: HTMLCanvasElement, srgb: boolean) => {
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(1.4, 1.4);
-    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
-    t.userData.shared = true;
-    return t;
-  };
-  featherTextures = { map: make(albedo, true), normal: make(normal, false) };
-  return featherTextures;
+  return featherGradient;
 }
 
-const featherMaterials = new Map<string, THREE.Material>();
-/** Real-world size of one feather, so big and small body parts get the same feather size. */
-const FEATHER_CELL = 0.16;
+const FEATHER_GLSL = /* glsl */ `
+  varying vec3 vFeatherPos;
+  varying vec3 vFeatherNormal;
+  uniform float uBelly;
 
-/** Like `mesh()`, but covered in feathers (colour map + normal map). */
+  float fHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  vec3 fHash3(vec3 p) { return vec3(fHash(p), fHash(p + 13.7), fHash(p + 27.1)); }
+
+  float fNoise(vec3 x) {
+    vec3 i = floor(x), f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(fHash(i), fHash(i + vec3(1, 0, 0)), f.x), mix(fHash(i + vec3(0, 1, 0)), fHash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(fHash(i + vec3(0, 0, 1)), fHash(i + vec3(1, 0, 1)), f.x), mix(fHash(i + vec3(0, 1, 1)), fHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }
+  float fFbm(vec3 p) {
+    float a = 0.5, s = 0.0;
+    for (int i = 0; i < 4; i++) { s += a * fNoise(p); p = p * 2.03 + 11.3; a *= 0.5; }
+    return s;
+  }
+  // Cellular noise: x = distance to nearest feather centre, y = gap to the second nearest (0 on the edge), z = position inside the feather (top -> bottom).
+  vec3 fCells(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    float d1 = 8.0, d2 = 8.0; float dy = 0.0;
+    for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec3 g = vec3(float(x), float(y), float(z));
+      vec3 o = g + 0.15 + 0.7 * fHash3(i + g) - f;
+      float d = dot(o, o);
+      if (d < d1) { d2 = d1; d1 = d; dy = o.y; } else if (d < d2) { d2 = d; }
+    }
+    return vec3(sqrt(d1), sqrt(d2) - sqrt(d1), dy);
+  }
+  vec3 featherPerturb(vec3 surfPos, vec3 surfNorm, vec2 dHdxy, float faceDir) {
+    vec3 sx = normalize(dFdx(surfPos)), sy = normalize(dFdy(surfPos));
+    vec3 r1 = cross(sy, surfNorm), r2 = cross(surfNorm, sx);
+    float det = dot(sx, r1) * faceDir;
+    vec3 grad = sign(det) * (dHdxy.x * r1 + dHdxy.y * r2);
+    return normalize(abs(det) * surfNorm - grad);
+  }
+`;
+
+const featherMaterials = new Map<string, THREE.Material>();
+
+function featherMaterial(color: string, scale: THREE.Vector3, belly: number) {
+  const key = `${color}|${scale.toArray().map((v) => v.toFixed(3)).join(',')}|${belly}`;
+  let m = featherMaterials.get(key);
+  if (m) return m;
+  const mat = new THREE.MeshToonMaterial({ color: vivid(color), gradientMap: softGradient() });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uScl = { value: scale };
+    sh.uniforms.uBelly = { value: belly };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFeatherPos;\nvarying vec3 vFeatherNormal;\nuniform vec3 uScl;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFeatherPos = position * uScl; // real-size coordinates, so every body part gets the same feather size\n  vFeatherNormal = normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FEATHER_GLSL}`).replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+      {
+        vec3 fp = vFeatherPos;
+        // Feathers point down and back: stretch the cells vertically and wobble them with noise.
+        vec3 cp = fp * vec3(18.0, 13.0, 18.0) + (fNoise(fp * 9.0) - 0.5) * 0.9;
+        vec3 c = fCells(cp);
+        float feather = smoothstep(0.0, 0.45, c.y);                // 0 at the overlap, 1 in the middle
+        float tip = clamp(0.5 - c.z * 0.9, 0.0, 1.0);              // lighter towards the lower tip
+        float down = fFbm(fp * 70.0);                              // fine downy grain
+        float patches = fFbm(fp * 4.0);                            // big soft colour patches
+        float h = feather * 0.75 + tip * 0.15 + down * 0.1;
+
+        normal = featherPerturb(-vViewPosition, normal, vec2(dFdx(h), dFdy(h)) * 0.45, faceDirection);
+
+        vec3 col = diffuseColor.rgb;
+        col *= mix(0.86, 1.06, feather) * mix(0.94, 1.05, tip);
+        col *= 0.93 + 0.12 * down;
+        col *= 0.92 + 0.16 * patches;
+        // Paler, creamier belly and throat
+        vec3 n = normalize(vFeatherNormal);
+        float belly = uBelly * smoothstep(0.1, 0.85, n.z) * smoothstep(0.55, -0.35, n.y);
+        col = mix(col, mix(col, vec3(1.0, 0.97, 0.78), 0.55), belly);
+        // Fuzzy rim: down catches the light around the edges
+        float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.2);
+        col = mix(col, col * 1.12 + 0.06, rim * (0.4 + 0.4 * down));
+        diffuseColor.rgb = col;
+      }`,
+    );
+  };
+  mat.customProgramCacheKey = () => 'feather-v2';
+  mat.userData.shared = true;
+  featherMaterials.set(key, mat);
+  return mat;
+}
+
+/** Like `mesh()`, but covered in soft stylised feathers. `belly` > 0 adds a pale front. */
 export function featherMesh(
   g: THREE.BufferGeometry,
   color: string,
   pos: [number, number, number] = [0, 0, 0],
   scale: [number, number, number] | number = 1,
   rot: [number, number, number] = [0, 0, 0],
+  belly = 0,
 ) {
-  const sc = typeof scale === 'number' ? [scale, scale, scale] : scale;
-  // One texture repeat covers 8 feathers, and one cube-sphere face is about 1.6 radii wide.
-  const repeat = Math.max(0.5, Math.round(((1.6 * Math.max(sc[0], sc[2])) / (FEATHER_CELL * 8)) * 4) / 4);
-  const key = `${color}|${repeat}`;
-  let mat = featherMaterials.get(key);
-  if (!mat) {
-    const base = getFeatherTextures();
-    const t = { map: base.map.clone(), normal: base.normal.clone() };
-    for (const tex of [t.map, t.normal]) {
-      tex.repeat.set(repeat, repeat);
-      tex.needsUpdate = true;
-      tex.userData.shared = true;
-    }
-    mat = new THREE.MeshToonMaterial({ color: vivid(color), map: t.map, normalMap: t.normal, normalScale: new THREE.Vector2(0.4, 0.4), gradientMap: toonGradient() });
-    mat.userData.shared = true;
-    featherMaterials.set(key, mat);
-  }
-  const m = new THREE.Mesh(g, mat);
+  const sc = typeof scale === 'number' ? new THREE.Vector3(scale, scale, scale) : new THREE.Vector3(...scale);
+  const m = new THREE.Mesh(g, featherMaterial(color, sc, belly));
   m.position.set(...pos);
-  if (typeof scale === 'number') m.scale.setScalar(scale);
-  else m.scale.set(...scale);
+  m.scale.copy(sc);
   m.rotation.set(...rot);
   return m;
 }
-
 /** Soft round shadow texture used instead of real-time shadows (much cheaper on phones). */
 let blobTex: THREE.Texture | null = null;
 export function blobShadow(size = 1, opacity = 0.28) {
