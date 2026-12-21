@@ -38,7 +38,7 @@ export function QuizCard({ question, answer, onAnswer, onDone }: { question: Que
                 audio.play('tap');
                 onAnswer(i);
               }}
-              className={`press flex min-h-16 items-center gap-3 rounded-2xl px-4 text-left text-xl font-extrabold ${style} ${picked && !isRight ? 'wiggle' : ''}`}
+              className={`press flex min-h-16 items-center gap-3 rounded-3xl px-4 text-left text-xl font-extrabold ${style} ${picked && !isRight ? 'wiggle' : ''}`}
             >
               <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/70 font-display text-base text-bark">{LETTERS[i]}</span>
               {o.foodId && <Thumb kind="food" id={o.foodId} alt="" className="size-12" />}
@@ -50,7 +50,7 @@ export function QuizCard({ question, answer, onAnswer, onDone }: { question: Que
       </div>
       {answered && (
         <div className="pop-in mt-4">
-          <p className="rounded-2xl bg-sun/30 p-3 text-lg font-semibold">
+          <p className="rounded-3xl bg-sun/30 p-3 text-lg font-semibold">
             <b className="font-display font-black">{correct ? 'Yes! Well done! ' : 'Good try! '}</b>
             {question.explain}
           </p>

@@ -54,7 +54,12 @@ class AudioEngine {
       // Short sounds first, so the first taps already have sound; the music streams in after.
       const sfx = Object.values(SFX_FILES).flat().map((f) => `sfx/${f}`);
       const pets = Object.values(PET_FILES).map((f) => `pets/${f}`);
-      void Promise.all([...sfx, ...pets].map((p) => this.load(p))).then(() => this.startMusic());
+      void Promise.all([...sfx, ...pets].map((p) => this.load(p))).then(() => {
+        // Music is the biggest file: skip it on data-saver / very slow connections.
+        const net = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+        if (net?.saveData || /(^|-)2g$/.test(net?.effectiveType ?? '')) return;
+        setTimeout(() => void this.startMusic(), 2500);
+      });
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
   }

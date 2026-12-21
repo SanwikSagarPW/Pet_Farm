@@ -26,6 +26,12 @@ export default defineConfig(({ mode, command }) => ({
     target: ['es2020', 'chrome87', 'edge88', 'firefox78', 'safari15', 'ios15'],
     cssMinify: 'lightningcss',
     chunkSizeWarningLimit: 1300,
+    rollupOptions: {
+      output: {
+        // three.js changes rarely, so keeping it in its own file lets returning visitors reuse it from cache.
+        manualChunks: (id: string) => (id.includes('node_modules/three/build/') ? 'three' : id.includes('node_modules/react') ? 'react' : undefined),
+      },
+    },
   },
   test: {
     environment: 'node',

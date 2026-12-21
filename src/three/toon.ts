@@ -147,7 +147,7 @@ export function pivot(pos: [number, number, number] = [0, 0, 0], ...children: TH
 
 /** Shared clock for the fur sway; advanced by the pet animation. */
 export const furTime = { value: 0 };
-const SHELLS = 6;
+const SHELLS = 9;
 const furMaterials = new Map<string, THREE.Material>();
 const shellGeometries = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 
@@ -181,7 +181,7 @@ function furMaterial(color: string, length: number) {
           `#include <begin_vertex>
           vFurPos = position;
           vLayer = aLayer;
-          vec3 sway = vec3(sin(uTime * 2.0 + position.y * 9.0), -0.35, cos(uTime * 1.7 + position.x * 9.0)) * 0.35;
+          vec3 sway = vec3(sin(uTime * 2.0 + position.y * 9.0), -0.35, cos(uTime * 1.7 + position.x * 9.0)) * 0.18;
           transformed += normalize(normal + sway * aLayer) * uLen * aLayer;`,
         );
       sh.fragmentShader = sh.fragmentShader
@@ -195,9 +195,9 @@ function furMaterial(color: string, length: number) {
         .replace(
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
-          if (furHash(floor(vFurPos * 26.0)) < vLayer * 0.92) discard;`,
+          if (furHash(floor(vFurPos * 22.0)) < pow(vLayer, 0.75) * 0.85) discard;`,
         )
-        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.85, 1.06, vLayer);');
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.9, 1.05, vLayer);');
     };
     mat.customProgramCacheKey = () => 'fur-shell';
     mat.userData.shared = true;
@@ -214,7 +214,7 @@ export function furMesh(
   pos: [number, number, number] = [0, 0, 0],
   scale: [number, number, number] | number = 1,
   rot: [number, number, number] = [0, 0, 0],
-  length = 0.06,
+  length = 0.045,
 ) {
   const m = mesh(g, color, pos, scale, rot);
   const avg = typeof scale === 'number' ? scale : (scale[0] + scale[1] + scale[2]) / 3;

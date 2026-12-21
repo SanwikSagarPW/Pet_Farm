@@ -18,8 +18,8 @@
   --color-bark-soft: #7d7064;
   --font-display: 'Nunito', ui-rounded, system-ui, sans-serif;
   --font-body: 'Nunito Sans', system-ui, sans-serif;
-  --shadow-soft: 0 6px 0 rgba(81, 70, 61, 0.12), 0 10px 24px rgba(81, 70, 61, 0.1);
-  --shadow-pop: 0 4px 0 rgba(81, 70, 61, 0.18);
+  --shadow-soft: 0 10px 30px rgba(81, 70, 61, 0.14), 0 2px 6px rgba(81, 70, 61, 0.08);
+  --shadow-pop: 0 6px 16px rgba(81, 70, 61, 0.16);
 }
 
 html,
@@ -143,20 +143,23 @@ input[type='range'] {
 
 /* Kenney "UI Pack" (CC0) buttons: 9-slice rectangles and round icon buttons. */
 .kbtn {
-  border-style: solid;
-  border-width: 14px 16px 22px;
-  border-image-slice: 36 36 52 fill;
-  border-image-repeat: stretch;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  border: 0;
+  border-radius: 9999px;
+  padding-bottom: 0.5rem;
+  box-shadow: 0 8px 18px rgba(81, 70, 61, 0.18);
   text-shadow: 0 2px 0 rgba(0, 0, 0, 0.22);
 }
 .kbtn:disabled { filter: grayscale(0.6) brightness(1.05); }
-.kbtn-green { border-image-source: url('/assets/ui/Green_button_rectangle_depth_gradient.png'); color: #fff; }
-.kbtn-blue { border-image-source: url('/assets/ui/Blue_button_rectangle_depth_gradient.png'); color: #fff; }
-.kbtn-red { border-image-source: url('/assets/ui/Red_button_rectangle_depth_gradient.png'); color: #fff; }
-.kbtn-yellow { border-image-source: url('/assets/ui/Yellow_button_rectangle_depth_gradient.png'); color: var(--color-bark); text-shadow: 0 2px 0 rgba(255, 255, 255, 0.45); }
-.kbtn-grey { border-image-source: url('/assets/ui/Grey_button_rectangle_depth_gradient.png'); color: var(--color-bark); text-shadow: 0 2px 0 rgba(255, 255, 255, 0.6); }
+.kbtn-green { background-image: url('/assets/ui/Green_button_rectangle_depth_gradient.png'); color: #fff; }
+.kbtn-blue { background-image: url('/assets/ui/Blue_button_rectangle_depth_gradient.png'); color: #fff; }
+.kbtn-red { background-image: url('/assets/ui/Red_button_rectangle_depth_gradient.png'); color: #fff; }
+.kbtn-yellow { background-image: url('/assets/ui/Yellow_button_rectangle_depth_gradient.png'); color: var(--color-bark); text-shadow: 0 2px 0 rgba(255, 255, 255, 0.45); }
+.kbtn-grey { background-image: url('/assets/ui/Grey_button_rectangle_depth_gradient.png'); color: var(--color-bark); text-shadow: 0 2px 0 rgba(255, 255, 255, 0.6); }
 
 .kround {
+  border-radius: 9999px;
   background-size: 100% 100%;
   background-repeat: no-repeat;
   color: #fff;

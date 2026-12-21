@@ -138,3 +138,11 @@ Tap a pet at any time to make it giggle.
 - Feeding rules: House Rabbit Society, RSPCA, Cornell Feline Health Center, ASPCA Poison Control, WSAVA, AAFCO, Merck Veterinary Manual (links in `feedingRules.json`).
 
 **This is a learning game, not veterinary advice.** Always ask a vet before changing a real animal's diet.
+
+## Pet worlds
+
+Each pet has its own themed world in `src/three/environments` (meadow, living room, backyard, farmyard). Tap the props to play with them (carrot patch, yarn ball, sprinkler, pond...), and watch for the golden star that floats up now and then.
+
+## Offline and slow connections
+
+A service worker (`public/sw.js`) caches the game after the first visit. Heavy files (music) are skipped on data-saver / 2G connections, and three.js, React and the app code are split into separate cached chunks.

@@ -252,7 +252,7 @@ export function FeedingScene() {
           </div>
         )}
         {ar.mode === 'camera' && ar.status === 'running' && (
-          <p className="pointer-events-none mx-auto mt-2 max-w-xs rounded-2xl bg-bark/60 px-3 py-1.5 text-center text-xs font-semibold text-white">
+          <p className="pointer-events-none mx-auto mt-2 max-w-xs rounded-3xl bg-bark/60 px-3 py-1.5 text-center text-xs font-semibold text-white">
             Camera Play: your pet doesn’t stick to the real world. Use the arrows to move it.
           </p>
         )}

@@ -24,7 +24,7 @@ export function Button({ variant = 'primary', size = 'lg', icon, sound = 'tap', 
   return (
     <button
       type="button"
-      className={`press kbtn kbtn-${colour[variant]} inline-flex items-center justify-center gap-2 font-black ${size === 'lg' ? 'min-h-[4.5rem] px-5 text-2xl' : 'min-h-14 px-4 text-xl'} ${className}`}
+      className={`press kbtn kbtn-${colour[variant]} inline-flex items-center justify-center gap-2 font-black ${size === 'lg' ? 'min-h-[4.5rem] px-7 text-2xl' : 'min-h-14 px-6 text-xl'} ${className}`}
       onClick={(e) => {
         if (sound) audio.play(sound);
         onClick?.(e);

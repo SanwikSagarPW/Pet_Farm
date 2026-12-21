@@ -18,7 +18,7 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
       aria-label={`${name}. Tap to choose, or drag up to the bowl.`}
       aria-pressed={selected}
       style={{ touchAction: 'pan-x' }}
-      className={`press relative flex w-20 shrink-0 flex-col items-center rounded-2xl bg-white px-1 pt-1 pb-1.5 shadow-pop ${selected ? 'ring-4 ring-leaf -translate-y-1' : ''}`}
+      className={`press relative flex w-20 shrink-0 flex-col items-center rounded-3xl bg-white px-1 pt-1 pb-1.5 shadow-pop ${selected ? 'ring-4 ring-leaf -translate-y-1' : ''}`}
       onPointerDown={(e) => {
         start.current = { x: e.clientX, y: e.clientY };
         dragged.current = false;

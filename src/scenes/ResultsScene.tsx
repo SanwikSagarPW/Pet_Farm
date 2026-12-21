@@ -48,12 +48,12 @@ export function ResultsScene() {
           <h1 className="text-center text-3xl leading-tight font-black">{message}</h1>
         </div>
 
-        <div className="mt-3 rounded-3xl bg-white p-4 shadow-soft">
+        <div className="mt-3 rounded-[2rem] bg-white p-4 shadow-soft">
           <StarRow earned={earned} labels={['Fed a pet', 'Good food', 'Smart answer']} />
         </div>
 
         {tried.length > 0 && (
-          <section className="mt-3 rounded-3xl bg-white p-4 shadow-soft">
+          <section className="mt-3 rounded-[2rem] bg-white p-4 shadow-soft">
             <h2 className="mb-2 text-lg font-black">Foods you tried</h2>
             <ul className="flex flex-col gap-2">
               {tried.map((a) => {
@@ -73,7 +73,7 @@ export function ResultsScene() {
         )}
 
         {facts.length > 0 && (
-          <section className="mt-3 rounded-3xl bg-white p-4 shadow-soft">
+          <section className="mt-3 rounded-[2rem] bg-white p-4 shadow-soft">
             <h2 className="mb-2 text-lg font-black">You learned</h2>
             <ul className="flex flex-col gap-2">
               {facts.map((f) => (

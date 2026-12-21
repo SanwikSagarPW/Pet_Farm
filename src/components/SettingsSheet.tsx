@@ -6,7 +6,7 @@ import { Sheet } from './Sheet';
 
 function Stat({ value, label }: { value: string | number; label: string }) {
   return (
-    <div className="rounded-2xl bg-white p-3 text-center">
+    <div className="rounded-3xl bg-white p-3 text-center">
       <div className="font-display text-2xl font-black">{value}</div>
       <div className="text-xs font-semibold text-bark-soft">{label}</div>
     </div>
@@ -19,11 +19,11 @@ export function SettingsSheet() {
   return (
     <Sheet title="Settings" onClose={close}>
       <div className="flex flex-col gap-4">
-        <label className="rounded-2xl bg-white p-3">
+        <label className="rounded-3xl bg-white p-3">
           <span className="font-display font-extrabold">Music</span>
           <input className="w-full" type="range" min={0} max={1} step={0.1} value={settings.music} onChange={(e) => setSettings({ music: Number(e.target.value) })} aria-label="Music volume" />
         </label>
-        <label className="rounded-2xl bg-white p-3">
+        <label className="rounded-3xl bg-white p-3">
           <span className="font-display font-extrabold">Sounds</span>
           <input className="w-full" type="range" min={0} max={1} step={0.1} value={settings.sfx} onChange={(e) => setSettings({ sfx: Number(e.target.value) })} aria-label="Sound effects volume" />
         </label>

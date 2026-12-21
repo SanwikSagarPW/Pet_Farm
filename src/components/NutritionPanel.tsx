@@ -39,7 +39,7 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
       </div>
 
       {animal && rule && (
-        <div className="flex items-center gap-2 rounded-2xl bg-cream p-3">
+        <div className="flex items-center gap-2 rounded-3xl bg-cream p-3">
           <ClassBadge cls={rule.class} />
           <span className="text-sm font-semibold">for {animal.name}</span>
         </div>
@@ -50,7 +50,7 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
           <h4 className="mb-1.5 text-sm font-black tracking-wide text-bark-soft uppercase">Super powers</h4>
           <div className="flex flex-wrap gap-2">
             {powers.map((p) => (
-              <span key={p.key} className="rounded-2xl bg-sun/30 px-3 py-1.5 text-sm">
+              <span key={p.key} className="rounded-3xl bg-sun/30 px-3 py-1.5 text-sm">
                 <b className="font-display font-extrabold">{p.label}</b> · {p.kid}
               </span>
             ))}
@@ -63,7 +63,7 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
           const lv = level(m.key, v[m.key]);
           if (lv < 0) return null;
           return (
-            <div key={m.key} className="rounded-2xl bg-white p-2.5 ring-2 ring-cream-dark">
+            <div key={m.key} className="rounded-3xl bg-white p-2.5 ring-2 ring-cream-dark">
               <div className="flex items-center justify-between">
                 <span className="font-display font-extrabold">{m.label}</span>
                 <span className="flex gap-0.5" aria-label={LEVEL_WORD[lv]}>
@@ -84,7 +84,7 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
       </button>
 
       {grownUps && (
-        <div className="rounded-2xl bg-white p-3 text-sm ring-2 ring-cream-dark">
+        <div className="rounded-3xl bg-white p-3 text-sm ring-2 ring-cream-dark">
           <p className="mb-2 font-semibold">{food.fact}</p>
           <table className="w-full">
             <caption className="mb-1 text-left text-xs text-bark-soft">Per 100 g · Serving: {food.serving.text}</caption>

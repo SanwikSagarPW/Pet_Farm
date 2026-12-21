@@ -27,7 +27,7 @@ export function FeedbackPanel({ outcome, onNext }: { outcome: FeedOutcome; onNex
           <ClassBadge cls={outcome.cls} />
         </div>
       </div>
-      <p className="mt-3 rounded-2xl bg-cream p-3 text-lg leading-snug font-semibold">
+      <p className="mt-3 rounded-3xl bg-cream p-3 text-lg leading-snug font-semibold">
         <span className="font-display font-black">{outcome.animal.name}:</span> “{outcome.rule.say}”
       </p>
       <p className="mt-2 text-sm text-bark-soft">{outcome.rule.why}</p>

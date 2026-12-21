@@ -22,10 +22,11 @@ export const FoodCard = memo(function FoodCard({ food, animalId, selected, onSel
         selected ? 'ring-4 ring-leaf -translate-y-1' : 'ring-0'
       }`}
     >
-      <Thumb kind="food" id={food.id} color={food.color} alt={food.name} className="size-20 sm:size-24" />
-      <span className="mt-1 text-lg leading-tight font-extrabold">{food.name}</span>
-      <span className="mb-1.5 text-xs font-semibold text-bark-soft">{food.category}</span>
-      <ClassBadge cls={rule.class} size="sm" />
+      <Thumb kind="food" id={food.id} color={food.color} alt={food.name} className="size-24 sm:size-28" />
+      <span className="mt-1 text-xl leading-tight font-extrabold">{food.name}</span>
+      <span className="absolute top-2 right-2">
+        <ClassBadge cls={rule.class} size="dot" />
+      </span>
     </button>
   );
 });

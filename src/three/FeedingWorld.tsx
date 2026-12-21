@@ -9,7 +9,7 @@ import type { Animal, PetMood } from '../game/types';
 import { dragBus } from './dragBus';
 import { createEffects } from './effects';
 import { createFoodModel, createPetModel, type PetModel } from './models';
-import { buildPetArea, homeFor } from './petArea';
+import { buildEnvironment } from './environments';
 import { BITE_PERIOD } from './pets';
 import { heartTexture, makeBowl, questionTexture, sprite } from './sprites';
 import { blobShadow, disposeObject, geo, toon } from './toon';
@@ -60,8 +60,8 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
   const bowl = useMemo(() => makeBowl(bowlR, animal.color), [bowlR, animal.color]);
       // The pet's home area, sized so every pet fits comfortably on it.
   const areaRadius = Math.round(Math.max(1.2, -homeZ + 0.62) * 20) / 20;
-  const area = useMemo(() => buildPetArea(homeFor(animal.home), areaRadius, animal.color), [animal.home, animal.color, areaRadius]);
-  useEffect(() => () => disposeObject(area), [area]);
+  const env = useMemo(() => buildEnvironment(animal.home, areaRadius, animal.color), [animal.home, animal.color, areaRadius]);
+  useEffect(() => () => disposeObject(env.group), [env]);
   const shadows = useMemo(() => ({ pet: blobShadow(1, 0.3), bowl: blobShadow(bowlR * 2.6, 0.25), food: blobShadow(0.32, 0.25) }), [bowlR]);
   const hearts = useMemo(() => [0, 1, 2].map(() => sprite(heartTexture(), 0.16)), []);
   const question = useMemo(() => sprite(questionTexture(), 0.3), []);
@@ -273,11 +273,26 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
         const onPet = ray.intersectObject(petHolder.current, true).length > 0;
         if (!onPet && dBowl < 60) return flyToBowl();
       }
+      if (f.mode === 'drag' || f.mode === 'fly') return;
       // Tap the pet: it giggles.
-      if (st.current.act === 'idle' && f.mode !== 'drag' && f.mode !== 'fly' && ray.intersectObject(petHolder.current, true).length > 0) {
+      if (ray.intersectObject(petHolder.current, true).length > 0) {
+        if (st.current.act !== 'idle') return;
         setAct('tickle');
         audio.play('giggle');
         audio.petSound(animal.sound);
+        return;
+      }
+      // Tap something in the pet's world: it reacts, and so does the pet.
+      for (const prop of env.props) {
+        if (ray.intersectObject(prop.object, true).length === 0) continue;
+        const at = prop.tap();
+        if (!at) continue;
+        fx.sparkle(at);
+        if (st.current.act === 'idle') {
+          if (prop.reaction === 'cheer') setAct('tickle');
+          else audio.petSound(animal.sound);
+        }
+        break;
       }
     };
 
@@ -306,7 +321,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       unsub();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [surface, dropR, bowl, pet]);
+  }, [surface, dropR, bowl, pet, env]);
 
   // ----- Per-frame director -----
   useFrame((_, rawDt) => {
@@ -486,6 +501,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       shadows.pet.scale.setScalar(pet.mouthForward * 1.1);
     }
     fx.update(dt);
+    env.update(dt);
 
     // Reaction sprites
     const heartsOn = s.act === 'happy' || s.act === 'tickle';
@@ -505,7 +521,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
 
   return (
     <group ref={root}>
-      <primitive object={area} />
+      <primitive object={env.group} />
       <group ref={petHolder} />
       <primitive object={shadows.pet} />
       <primitive object={bowl} position={[BOWL.x, 0, BOWL.z]} />

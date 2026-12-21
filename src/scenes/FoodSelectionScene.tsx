@@ -1,11 +1,12 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { audio } from '../audio/AudioEngine';
 import { Button, IconButton } from '../components/Button';
+import { ClassBadge } from '../components/ClassBadge';
 import { FoodCard } from '../components/FoodCard';
 import { Icon } from '../components/Icons';
 import { NutritionPanel } from '../components/NutritionPanel';
 import { Thumb } from '../components/Thumb';
-import { foods, getAnimal, getFood } from '../game/content';
+import { foods, getAnimal, getFood, getRule } from '../game/content';
 import { useGame } from '../game/store';
 
 export function FoodSelectionScene() {
@@ -14,17 +15,19 @@ export function FoodSelectionScene() {
   const selectFood = useGame((s) => s.selectFood);
   const go = useGame((s) => s.go);
   const food = foodId ? getFood(foodId) : undefined;
+  const [more, setMore] = useState(false);
 
   const onSelect = useCallback(
     (id: string) => {
       audio.play('select');
+      setMore(false);
       selectFood(id);
     },
     [selectFood],
   );
 
   if (!animal) return null;
-  const tip = `${animal.dietTip}`;
+  const tip = animal.dietTip;
 
   return (
     <div className="screen-in flex h-full flex-col bg-cream safe-top">
@@ -33,7 +36,7 @@ export function FoodSelectionScene() {
           <Icon.Back />
         </IconButton>
         <div className="flex flex-1 items-center gap-2 rounded-3xl bg-white p-1.5 pr-3 shadow-pop">
-          <Thumb kind="pet" id={animal.id} alt={animal.name} className="size-12 rounded-2xl" color={animal.color} />
+          <Thumb kind="pet" id={animal.id} alt={animal.name} className="size-12 rounded-3xl" color={animal.color} />
           <div className="min-w-0 flex-1">
             <div className="font-display text-lg leading-tight font-black">{animal.name}’s food</div>
             <div className="truncate text-sm text-bark-soft">{tip}</div>
@@ -41,8 +44,8 @@ export function FoodSelectionScene() {
         </div>
       </header>
 
-      <div className={`no-scrollbar flex-1 overflow-y-auto px-4 ${food ? 'pb-[52vh]' : 'pb-28'}`}>
-        <h2 className="mb-3 text-xl font-black">Tap a food to learn about it</h2>
+      <div className={`no-scrollbar flex-1 overflow-y-auto px-4 ${food ? 'pb-[46vh]' : 'pb-28'}`}>
+        <h2 className="mb-3 text-2xl font-black">What will {animal.name} eat?</h2>
         <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
           {foods.map((f) => (
             <FoodCard key={f.id} food={f} animalId={animal.id} selected={f.id === foodId} onSelect={onSelect} />
@@ -51,22 +54,28 @@ export function FoodSelectionScene() {
       </div>
 
       {food ? (
-        <section key={food.id} className="sheet-in fixed inset-x-0 bottom-0 z-20 mx-auto flex max-h-[50vh] max-w-lg flex-col rounded-t-[2rem] bg-white shadow-[0_-8px_30px_rgba(81,70,61,0.15)]">
-          <div className="flex items-center gap-3 px-5 pt-4">
-            <Thumb kind="food" id={food.id} alt={food.name} className="size-14" color={food.color} />
+        <section key={food.id} className="sheet-in fixed inset-x-0 bottom-0 z-20 mx-auto flex max-h-[62vh] max-w-lg flex-col rounded-t-[2.5rem] bg-white shadow-[0_-10px_40px_rgba(81,70,61,0.18)]">
+          <div className="flex items-center gap-3 px-5 pt-5">
+            <Thumb kind="food" id={food.id} alt={food.name} className="size-20" color={food.color} />
             <div className="flex-1">
-              <h3 className="text-2xl leading-tight font-black">{food.name}</h3>
-              <span className="text-sm font-semibold text-bark-soft">{food.category}</span>
+              <h3 className="text-3xl leading-tight font-black">{food.name}</h3>
+              <ClassBadge cls={getRule(animal.id, food.id).class} />
             </div>
             <IconButton label="Close" onClick={() => selectFood(undefined)}>
               <Icon.Close />
             </IconButton>
           </div>
-          <div className="no-scrollbar overflow-y-auto px-5 py-3">
-            <NutritionPanel food={food} animal={animal} />
-          </div>
-          <div className="px-5 pt-1 safe-bottom">
-            <Button className="w-full" sound="select" onClick={() => go('feeding')}>
+          <p className="px-5 pt-3 text-xl leading-snug font-semibold">{food.kidFact}</p>
+          {more && (
+            <div className="no-scrollbar mt-2 overflow-y-auto px-5 py-2">
+              <NutritionPanel food={food} animal={animal} />
+            </div>
+          )}
+          <div className="flex gap-3 px-5 pt-3 safe-bottom">
+            <Button className="min-w-[7.5rem]" variant="secondary" size="md" sound="tap" onClick={() => setMore((m) => !m)}>
+              {more ? 'Less' : 'More'}
+            </Button>
+            <Button className="flex-1" sound="select" onClick={() => go('feeding')}>
               Feed {animal.name}!
             </Button>
           </div>
