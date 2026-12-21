@@ -364,6 +364,54 @@ export function featherSkinMaterial() {
   featherMat = mat;
   return mat;
 }
+// ---- Polished food surfaces: same noise variation as the pets, plus a soft rim light. ----
+const polished = new Map<string, THREE.Material>();
+function polishMaterial(src: THREE.Material, noiseScale: number) {
+  const key = `${src.uuid}|${noiseScale.toFixed(2)}`;
+  let m = polished.get(key);
+  if (m) return m;
+  const s = src as THREE.MeshStandardMaterial;
+  if (s.map) s.map.userData.shared = true; // the texture belongs to the cached GLB
+  const mat = new THREE.MeshToonMaterial({
+    color: s.color ? s.color.clone() : new THREE.Color('#ffffff'),
+    map: s.map ?? null,
+    vertexColors: s.vertexColors,
+    transparent: s.transparent,
+    opacity: s.opacity,
+    gradientMap: softGradient(),
+  });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNS = { value: noiseScale };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;\nuniform float uNS;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vec3 np = position;\n#ifdef USE_INSTANCING\n  np = (instanceMatrix * vec4(position, 1.0)).xyz;\n#endif\n  vObjPos = np * uNS;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vObjPos;\n${NOISE_GLSL}\n${VARIATION_GLSL}`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = petVariation(vObjPos, diffuseColor.rgb);')
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.rgb += pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0) * 0.14;');
+  };
+  mat.customProgramCacheKey = () => 'polished-v1';
+  mat.userData.shared = true;
+  polished.set(key, mat);
+  return mat;
+}
+
+/** Gives every mesh in a model the polished look. Noise is sized so ~3 colour patches span the model. */
+export function polishObject(root: THREE.Object3D) {
+  root.updateMatrixWorld(true);
+  const rootScale = root.getWorldScale(new THREE.Vector3()).x || 1;
+  const size = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length() / rootScale || 0.3;
+  const ws = new THREE.Vector3();
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.material) return;
+    const meshScale = m.getWorldScale(ws).x / rootScale;
+    // Noise coordinates are in the mesh's own units, so convert to "model sizes".
+    const ns = Math.round((meshScale / size) * 4.5 * 100) / 100;
+    m.material = Array.isArray(m.material) ? m.material.map((x) => polishMaterial(x, ns)) : polishMaterial(m.material, ns);
+  });
+  return root;
+}
 /** Soft round shadow texture used instead of real-time shadows (much cheaper on phones). */
 let blobTex: THREE.Texture | null = null;
 export function blobShadow(size = 1, opacity = 0.28) {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Animal, Food, ModelRef, PetMood } from '../game/types';
 import { FOOD_BUILDERS, genericFood } from './foods';
 import { animatePet, PET_BUILDERS } from './pets';
-import { disposeObject } from './toon';
+import { disposeObject, polishObject } from './toon';
 
 export interface PetModel {
   root: THREE.Object3D;
@@ -139,10 +139,29 @@ export async function createPetModel(animal: Animal): Promise<PetModel> {
   };
 }
 
+/**
+ * The CC0 food GLBs are very low-poly (an egg has 8 sides). Loop subdivision rounds them into
+ * smooth shapes like the pets; `split` keeps real hard edges (box corners, leaf tips) sharp.
+ * Done once on the cached GLB, so every clone shares the smoothed geometry.
+ */
+async function smoothShading(scene: THREE.Object3D, url: string) {
+  // Boxy packaging (milk carton, tin) should keep its corners.
+  if (/carton|can\.glb/.test(url)) return;
+  const { LoopSubdivision } = await import('three-subdivide');
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || m.geometry.userData.smoothed) return;
+    const g = LoopSubdivision.modify(m.geometry, 2, { split: true, uvSmooth: false, preserveEdges: false, maxTriangles: 12000 });
+    g.computeVertexNormals();
+    g.userData.smoothed = true;
+    m.geometry = g;
+  });
+}
 export async function createFoodModel(food: Food): Promise<THREE.Object3D> {
   if (food.model.glb) {
     try {
       const gltf = await loadGLB(food.model.glb);
+      await smoothShading(gltf.scene, food.model.glb);
       // The cloned meshes share GPU resources with the cached GLB, so they must survive disposeObject.
       const copy = gltf.scene.clone(true);
       copy.traverse((o) => {
@@ -151,11 +170,11 @@ export async function createFoodModel(food: Food): Promise<THREE.Object3D> {
         m.geometry.userData.shared = true;
         for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mat.userData.shared = true;
       });
-      return normalize(copy, 0.3, 'max', food.model.scale).wrapper;
+      return polishObject(normalize(copy, 0.3, 'max', food.model.scale).wrapper);
     } catch (e) {
       console.warn(`Could not load ${food.model.glb}, using built-in model`, e);
     }
   }
   const build = FOOD_BUILDERS[food.model.procedural ?? ''];
-  return build ? build() : genericFood(food.color);
+  return polishObject(build ? build() : genericFood(food.color));
 }

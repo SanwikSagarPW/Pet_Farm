@@ -1,16 +1,18 @@
-import { useEffect, useState } from 'react';
-import { getThumbnail } from '../three/thumbnails';
+import { useEffect, useRef, useState } from 'react';
+import { addView } from '../three/liveViews';
 
-/** Shows a rendered 3D preview image of a food or pet, with a soft placeholder while it renders. */
+/** The real 3D model of a food or pet, rendered live (gently turning) inside this box. */
 export function Thumb({ kind, id, color, className = '', alt }: { kind: 'food' | 'pet'; id: string; color?: string; className?: string; alt: string }) {
-  const [src, setSrc] = useState<string>('');
+  const el = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
-    let alive = true;
-    getThumbnail(kind, id).then((s) => alive && setSrc(s));
-    return () => {
-      alive = false;
-    };
+    if (!el.current) return;
+    setReady(false);
+    return addView(el.current, kind, id, () => setReady(true));
   }, [kind, id]);
-  if (!src) return <div className={`rounded-full opacity-50 ${className}`} style={{ background: color ?? '#f6e6cc' }} role="img" aria-label={alt} />;
-  return <img src={src} alt={alt} draggable={false} className={`pointer-events-none object-contain ${className}`} />;
+  return (
+    <div ref={el} role="img" aria-label={alt} className={`pointer-events-none relative ${className}`}>
+      {!ready && <div className="absolute inset-[18%] animate-pulse rounded-full opacity-40" style={{ background: color ?? '#f6e6cc' }} />}
+    </div>
+  );
 }

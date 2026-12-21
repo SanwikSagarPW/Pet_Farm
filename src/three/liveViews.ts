@@ -1,0 +1,168 @@
+import * as THREE from 'three';
+import { getAnimal, getFood } from '../game/content';
+import { createFoodModel, createPetModel } from './models';
+import { disposeObject } from './toon';
+
+/**
+ * Shows the REAL 3D models (not pictures) in cards, trays and panels.
+ *
+ * Browsers only allow a handful of WebGL contexts, so instead of one canvas per card there is
+ * ONE transparent canvas laid over the page. Each card registers an element; every frame the
+ * model for that card is drawn into the element's rectangle (viewport + scissor), clipped by
+ * any scrolling parent. Fixed UI with a higher z-index (sheets, bottom bars) stays on top.
+ */
+
+interface View {
+  el: HTMLElement;
+  clips: HTMLElement[];
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  obj: THREE.Object3D | null;
+  kind: 'food' | 'pet';
+  update?: (dt: number) => void;
+  dispose?: () => void;
+  t: number;
+  base: number;
+}
+
+const views = new Set<View>();
+let renderer: THREE.WebGLRenderer | null = null;
+let raf = 0;
+let last = 0;
+let host: HTMLElement | null = null;
+
+function lights(scene: THREE.Scene) {
+  scene.add(new THREE.HemisphereLight('#ffffff', '#b9a27f', 2.0));
+  const sun = new THREE.DirectionalLight('#fff4e0', 2.0);
+  sun.position.set(2, 4, 3);
+  scene.add(sun);
+}
+
+function ensureRenderer() {
+  if (renderer) return renderer;
+  renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0);
+  renderer.autoClear = false;
+  const c = renderer.domElement;
+  c.setAttribute('aria-hidden', 'true');
+  Object.assign(c.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: '15' });
+  (host ?? document.body).appendChild(c);
+  return renderer;
+}
+
+/** In WebXR only the DOM-overlay element is visible, so the canvas must live inside it while in AR. */
+export function setViewsHost(el: HTMLElement | null) {
+  host = el;
+  if (renderer) (host ?? document.body).appendChild(renderer.domElement);
+}
+
+function clipAncestors(el: HTMLElement) {
+  const out: HTMLElement[] = [];
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const cs = getComputedStyle(p);
+    if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') out.push(p);
+  }
+  return out;
+}
+
+function frame(now: number) {
+  raf = views.size ? requestAnimationFrame(frame) : 0;
+  const dt = Math.min(0.1, (now - last) / 1000);
+  // ~30 fps is plenty for small previews and saves battery on phones.
+  if (dt < 1 / 32) return;
+  last = now;
+  const r = ensureRenderer();
+  const W = window.innerWidth, H = window.innerHeight;
+  const size = r.getSize(new THREE.Vector2());
+  if (size.x !== W || size.y !== H) r.setSize(W, H, false);
+
+  r.setScissorTest(false);
+  r.clear();
+  r.setScissorTest(true);
+  for (const v of views) {
+    if (!v.obj || !v.el.isConnected) continue;
+    const rect = v.el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) continue;
+    let x0 = Math.max(0, rect.left), y0 = Math.max(0, rect.top), x1 = Math.min(W, rect.right), y1 = Math.min(H, rect.bottom);
+    for (const c of v.clips) {
+      const cr = c.getBoundingClientRect();
+      x0 = Math.max(x0, cr.left);
+      y0 = Math.max(y0, cr.top);
+      x1 = Math.min(x1, cr.right);
+      y1 = Math.min(y1, cr.bottom);
+    }
+    if (x1 - x0 < 1 || y1 - y0 < 1) continue;
+
+    v.t += dt;
+    v.obj.rotation.y = v.kind === 'food' ? v.base + v.t * 0.6 : v.base + Math.sin(v.t * 0.7) * 0.35;
+    v.update?.(dt);
+
+    r.setViewport(rect.left, H - rect.bottom, rect.width, rect.height);
+    r.setScissor(x0, H - y1, x1 - x0, y1 - y0);
+    r.render(v.scene, v.camera);
+  }
+}
+
+function frameObject(v: View) {
+  const obj = v.obj!;
+  const rotY = obj.rotation.y;
+  obj.rotation.y = 0;
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  obj.rotation.y = rotY;
+  const center = box.getCenter(new THREE.Vector3());
+  // Use the horizontal footprint as a turntable radius so the model never clips while spinning.
+  const sizeV = box.getSize(new THREE.Vector3());
+  const radius = Math.max(Math.hypot(sizeV.x, sizeV.z) / 2, sizeV.y / 2) * 1.08;
+  const dist = radius / Math.sin(THREE.MathUtils.degToRad(v.camera.fov / 2));
+  v.camera.position.set(center.x, center.y + dist * 0.32, center.z + dist * 0.95);
+  v.camera.lookAt(center);
+  v.camera.near = dist / 20;
+  v.camera.far = dist * 4;
+  v.camera.updateProjectionMatrix();
+}
+
+/** Starts drawing the real model of a food or pet into `el`. Returns a cleanup function. */
+export function addView(el: HTMLElement, kind: 'food' | 'pet', id: string, onReady?: () => void) {
+  const scene = new THREE.Scene();
+  lights(scene);
+  const v: View = { el, clips: clipAncestors(el), scene, camera: new THREE.PerspectiveCamera(30, 1, 0.01, 50), obj: null, kind, t: Math.random() * 6, base: kind === 'pet' ? -0.45 : -0.4 };
+  let alive = true;
+
+  const load = async () => {
+    if (kind === 'pet') {
+      const animal = getAnimal(id);
+      if (!animal) return;
+      const pet = await createPetModel(animal);
+      if (!alive) return pet.dispose();
+      pet.update('idle', 0);
+      v.obj = pet.root;
+      v.update = (dt) => pet.update('idle', dt);
+      v.dispose = pet.dispose;
+    } else {
+      const food = getFood(id);
+      if (!food) return;
+      const obj = await createFoodModel(food);
+      if (!alive) return disposeObject(obj);
+      v.obj = obj;
+      v.dispose = () => disposeObject(obj);
+    }
+    scene.add(v.obj);
+    frameObject(v);
+    onReady?.();
+  };
+  load().catch((e) => console.warn('Preview failed', e));
+
+  views.add(v);
+  if (!raf) raf = requestAnimationFrame(frame);
+  return () => {
+    alive = false;
+    views.delete(v);
+    v.dispose?.();
+    if (!views.size && renderer) {
+      renderer.setScissorTest(false);
+      renderer.clear();
+    }
+  };
+}

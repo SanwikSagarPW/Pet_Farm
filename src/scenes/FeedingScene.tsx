@@ -20,6 +20,7 @@ import type { Animal } from '../game/types';
 import { CameraRig, SurfaceRig, WebXRRig } from '../three/ARRigs';
 import { Lights } from '../three/Environment';
 import { FeedingWorld } from '../three/FeedingWorld';
+import { setViewsHost } from '../three/liveViews';
 import { setModelRenderer } from '../three/models';
 import { useContextRecovery } from '../three/useContextRecovery';
 
@@ -98,6 +99,12 @@ export function FeedingScene() {
   }, []);
 
   useEffect(() => () => void stopAR(), [stopAR]);
+
+  // Live food previews must draw inside the WebXR DOM overlay, which is this scene's UI layer.
+  useEffect(() => {
+    setViewsHost(surface.current);
+    return () => setViewsHost(null);
+  }, []);
 
   /** Tries one AR mode. Returns null on success or a kid-friendly error message. */
   const tryMode = async (mode: ARMode, motionAllowed: Promise<boolean> | null): Promise<string | null> => {
