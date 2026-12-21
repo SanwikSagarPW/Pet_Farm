@@ -44,7 +44,7 @@ export function FoodSelectionScene() {
         </div>
       </header>
 
-      <div className={`no-scrollbar flex-1 overflow-y-auto px-4 ${food ? 'pb-[46vh]' : 'pb-28'}`}>
+      <div className={`no-scrollbar smooth-scroll flex-1 overflow-y-auto px-4 ${food ? 'pb-[46vh]' : 'pb-28'}`}>
         <h2 className="mb-3 text-2xl font-black">What will {animal.name} eat?</h2>
         <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
           {foods.map((f) => (

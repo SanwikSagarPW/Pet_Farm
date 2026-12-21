@@ -23,6 +23,8 @@ interface View {
   dispose?: () => void;
   t: number;
   base: number;
+  /** Set by an IntersectionObserver so off-screen cards cost nothing. */
+  visible: boolean;
 }
 
 const views = new Set<View>();
@@ -30,6 +32,13 @@ let renderer: THREE.WebGLRenderer | null = null;
 let raf = 0;
 let last = 0;
 let host: HTMLElement | null = null;
+let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+let slowFrames = 0;
+const io = typeof IntersectionObserver !== 'undefined'
+  ? new IntersectionObserver((entries) => {
+      for (const e of entries) for (const v of views) if (v.el === e.target) v.visible = e.isIntersecting;
+    }, { rootMargin: '120px' })
+  : null;
 
 function lights(scene: THREE.Scene) {
   scene.add(new THREE.HemisphereLight('#ffffff', '#b9a27f', 2.0));
@@ -41,7 +50,7 @@ function lights(scene: THREE.Scene) {
 function ensureRenderer() {
   if (renderer) return renderer;
   renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(dpr);
   renderer.setClearColor(0x000000, 0);
   renderer.autoClear = false;
   const c = renderer.domElement;
@@ -68,11 +77,20 @@ function clipAncestors(el: HTMLElement) {
 
 function frame(now: number) {
   raf = views.size ? requestAnimationFrame(frame) : 0;
-  const dt = Math.min(0.1, (now - last) / 1000);
-  // ~30 fps is plenty for small previews and saves battery on phones.
-  if (dt < 1 / 32) return;
+  // Draw EVERY frame so the models stay glued to their cards while scrolling.
+  const dt = Math.min(0.1, (now - (last || now)) / 1000);
   last = now;
   const r = ensureRenderer();
+
+  // If the phone can't keep up, drop resolution a little instead of stuttering.
+  if (dt > 1 / 40) slowFrames++;
+  else slowFrames = Math.max(0, slowFrames - 1);
+  if (slowFrames > 20 && dpr > 1) {
+    dpr = Math.max(1, dpr - 0.25);
+    r.setPixelRatio(dpr);
+    slowFrames = 0;
+  }
+
   const W = window.innerWidth, H = window.innerHeight;
   const size = r.getSize(new THREE.Vector2());
   if (size.x !== W || size.y !== H) r.setSize(W, H, false);
@@ -80,13 +98,20 @@ function frame(now: number) {
   r.setScissorTest(false);
   r.clear();
   r.setScissorTest(true);
+  // Many cards share the same scrolling parent: measure each clip box once per frame.
+  const clipRects = new Map<HTMLElement, DOMRect>();
+  const clipRect = (c: HTMLElement) => {
+    let cr = clipRects.get(c);
+    if (!cr) clipRects.set(c, (cr = c.getBoundingClientRect()));
+    return cr;
+  };
   for (const v of views) {
-    if (!v.obj || !v.el.isConnected) continue;
+    if (!v.obj || !v.visible || !v.el.isConnected) continue;
     const rect = v.el.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) continue;
     let x0 = Math.max(0, rect.left), y0 = Math.max(0, rect.top), x1 = Math.min(W, rect.right), y1 = Math.min(H, rect.bottom);
     for (const c of v.clips) {
-      const cr = c.getBoundingClientRect();
+      const cr = clipRect(c);
       x0 = Math.max(x0, cr.left);
       y0 = Math.max(y0, cr.top);
       x1 = Math.min(x1, cr.right);
@@ -103,7 +128,6 @@ function frame(now: number) {
     r.render(v.scene, v.camera);
   }
 }
-
 function frameObject(v: View) {
   const obj = v.obj!;
   const rotY = obj.rotation.y;
@@ -127,7 +151,7 @@ function frameObject(v: View) {
 export function addView(el: HTMLElement, kind: 'food' | 'pet', id: string, onReady?: () => void) {
   const scene = new THREE.Scene();
   lights(scene);
-  const v: View = { el, clips: clipAncestors(el), scene, camera: new THREE.PerspectiveCamera(30, 1, 0.01, 50), obj: null, kind, t: Math.random() * 6, base: kind === 'pet' ? -0.45 : -0.4 };
+  const v: View = { el, clips: clipAncestors(el), scene, camera: new THREE.PerspectiveCamera(30, 1, 0.01, 50), obj: null, kind, t: Math.random() * 6, base: kind === 'pet' ? -0.45 : -0.4, visible: !io };
   let alive = true;
 
   const load = async () => {
@@ -155,9 +179,11 @@ export function addView(el: HTMLElement, kind: 'food' | 'pet', id: string, onRea
   load().catch((e) => console.warn('Preview failed', e));
 
   views.add(v);
+  io?.observe(el);
   if (!raf) raf = requestAnimationFrame(frame);
   return () => {
     alive = false;
+    io?.unobserve(el);
     views.delete(v);
     v.dispose?.();
     if (!views.size && renderer) {
