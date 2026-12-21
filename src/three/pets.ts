@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { PetMood } from '../game/types';
-import { furMesh, furTime, geo, mesh, pivot, toon } from './toon';
+import { featherMesh, furMesh, furTime, geo, mesh, pivot, toon } from './toon';
 
 /** Seconds per bite while eating. The feeding director uses the same value to sync crumbs and sounds. */
 export const BITE_PERIOD = 0.46;
@@ -52,6 +52,7 @@ export interface PetRig {
 const S = geo.sphere;
 // Areas (in the current parent's space) that must stay fur-free: eyes, nose, mouth.
 let clears: Array<[number, number, number, number]> = [];
+const feather = featherMesh;
 const fur = (g: THREE.BufferGeometry, color: string, pos?: [number, number, number], scale?: [number, number, number] | number, rot?: [number, number, number]) => furMesh(g, color, pos, scale, rot, undefined, clears);
 
 function eye(pos: [number, number, number], r: number) {
@@ -133,7 +134,7 @@ export function buildRabbit(): PetRig {
 /** Four legs in the order front-left, front-right, back-left, back-right. */
 function addLegs(r: PetRig, xs: number, zf: number, zb: number, hip: number, len: number, rad: number, color: string, paw: string) {
   for (const [x, z] of [[-xs, zf], [xs, zf], [-xs, zb], [xs, zb]]) {
-    const leg = pivot([x, hip, z], fur(geo.cylinder(), color, [0, -len / 2, 0], [rad, len, rad]), fur(S(), paw, [0, -len + 0.02, 0.02], [rad * 1.15, rad * 0.8, rad * 1.35]));
+    const leg = pivot([x, hip, z], furMesh(geo.cylinder(), color, [0, -len / 2, 0], [rad, len, rad], [0, 0, 0], 0.02), furMesh(S(), paw, [0, -len + 0.03, 0.02], [rad * 1.15, rad * 0.8, rad * 1.35], [0, 0, 0], 0.015));
     r.legs.push(leg);
     r.body.add(leg);
   }
@@ -203,7 +204,7 @@ export function buildDog(): PetRig {
   );
   r.nose = pivot([0, 0.06, 0.3], mesh(S(), '#3B2A22', [0, 0, 0], [0.045, 0.035, 0.03]), mesh(S(8), '#FFFFFF', [0.015, 0.015, 0.022], 0.009));
   // Lower jaw with a pink tongue: opening it shows the tongue (panting, eating, barking)
-  r.jaw = pivot([0, -0.03, 0.14], mesh(S(), C, [0, -0.03, 0.06], [0.1, 0.045, 0.09]), mesh(S(10), '#F27A8A', [0, -0.005, 0.1], [0.05, 0.015, 0.06]));
+  r.jaw = pivot([0, -0.03, 0.14], mesh(S(), C, [0, -0.03, 0.06], [0.1, 0.045, 0.09]), mesh(S(10), '#F2677A', [0, -0.055, 0.13], [0.05, 0.018, 0.1], [0.35, 0, 0]));
   h.add(r.nose, r.jaw);
   const eL = eye([-0.09, 0.14, 0.215], 0.05), eR = eye([0.09, 0.14, 0.215], 0.05);
   h.add(eL, eR);
@@ -223,11 +224,11 @@ export function buildDog(): PetRig {
 export function buildChick(): PetRig {
   const r = newRig('chick', 1.0, 0.36);
   const Y = '#FFD84D', Y2 = '#F7C531', O = '#F59E42';
-  r.body.add(mesh(S(), Y, [0, 0.38, 0], [0.33, 0.31, 0.33]));
+  r.body.add(feather(S(), Y, [0, 0.38, 0], [0.33, 0.31, 0.33]));
   r.tail = pivot([0, 0.42, -0.3], mesh(geo.cone(), Y2, [0, 0, -0.03], [0.08, 0.14, 0.08], [-1.2, 0, 0]));
   r.body.add(r.tail);
   for (const side of [-1, 1]) {
-    const wing = pivot([side * 0.3, 0.43, 0], mesh(S(), Y2, [side * 0.02, -0.06, 0], [0.06, 0.15, 0.19]));
+    const wing = pivot([side * 0.3, 0.43, 0], feather(S(), Y2, [side * 0.02, -0.06, 0], [0.06, 0.15, 0.19]));
     r.wings.push(wing);
     r.body.add(wing);
     const leg = pivot([side * 0.1, 0.12, 0.02], mesh(geo.cylinder(), O, [0, -0.05, 0], [0.022, 0.12, 0.022]), mesh(S(), O, [0, -0.1, 0.035], [0.06, 0.02, 0.07]));
@@ -236,7 +237,7 @@ export function buildChick(): PetRig {
   }
   const h = pivot([0, 0.6, 0.04]);
   h.add(
-    mesh(S(), Y, [0, 0.15, 0.02], 0.25),
+    feather(S(), Y, [0, 0.15, 0.02], 0.25),
     mesh(geo.cone(), Y, [0, 0.41, 0], [0.04, 0.12, 0.04], [0, 0, 0.1]),
     mesh(geo.cone(), Y, [0.05, 0.39, -0.02], [0.035, 0.1, 0.035], [0, 0, -0.5]),
     mesh(geo.cone(), Y, [-0.05, 0.39, -0.02], [0.035, 0.1, 0.035], [0, 0, 0.6]),
@@ -262,12 +263,12 @@ export const PET_BUILDERS: Record<string, () => PetRig> = { rabbit: buildRabbit,
 // ---------------------------------------------------------------------------------------
 
 const FIDGETS: Record<Kind, string[]> = {
-  rabbit: ['sniffAir', 'hop', 'groom', 'earFlick'],
-  cat: ['pawLick', 'tailSwish', 'earFlick', 'meow', 'stretch'],
+  rabbit: ['sniffAir', 'groom', 'earFlick'],
+  cat: ['bodyLick', 'pawLick', 'tailSwish', 'bodyLick', 'earFlick', 'meow', 'stretch'],
   dog: ['wagBig', 'sniffAir', 'bark', 'playBow'],
-  chick: ['peck', 'flap', 'hop', 'lookAround'],
+  chick: ['peck', 'flap', 'lookAround'],
 };
-const FIDGET_DUR: Record<string, number> = { sniffAir: 1, hop: 0.8, groom: 1.4, earFlick: 0.6, tailSwish: 1.2, pawLick: 1.6, meow: 1, stretch: 1.8, wagBig: 1.2, bark: 0.9, playBow: 1.5, peck: 1.2, flap: 0.8, lookAround: 1.5 };
+const FIDGET_DUR: Record<string, number> = { bodyLick: 3.4, sniffAir: 1, hop: 0.8, groom: 1.4, earFlick: 0.6, tailSwish: 1.2, pawLick: 1.6, meow: 1, stretch: 1.8, wagBig: 1.2, bark: 0.9, playBow: 1.5, peck: 1.2, flap: 0.8, lookAround: 1.5 };
 const LOOKING_MOODS: PetMood[] = ['idle', 'walk', 'excited'];
 
 const clamp = THREE.MathUtils.clamp;
@@ -296,7 +297,7 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
   r.tail?.rotation.set(0, 0, 0);
   r.jaw?.rotation.set(0, 0, 0);
   r.nose?.scale.set(1, 1, 1);
-  let open = 0.05;
+  let open = kind === 'dog' ? 0.34 : 0.05; // puppies keep the tongue out
   let eyeY = 1;
   let eyeSize = 1;
 
@@ -325,6 +326,7 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
       r.ears.forEach((e, i) => (e.rotation.x += Math.sin(t * 2 + i) * 0.05));
       wagTail(kind === 'dog' ? 6 : kind === 'cat' ? 1.2 : 4, kind === 'dog' ? 0.35 : kind === 'cat' ? 0.25 : 0.2);
       if (kind === 'rabbit') wiggleNose(0.12, 18);
+      if (kind === 'dog') open += Math.sin(t * 9) * 0.07;
       // Random little "life" moments when nothing else is happening.
       if (!a.look) {
         if (!a.fidget) {
@@ -349,7 +351,6 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
               r.ears.forEach((e) => (e.rotation.x += 0.2 * env));
               break;
             case 'hop':
-              body.position.y += Math.abs(Math.sin(k * Math.PI * 2)) * 0.12;
               body.scale.y *= 1 + Math.sin(k * Math.PI * 2) * 0.05;
               r.wings.forEach((w, i) => (w.rotation.z = -side(i) * 0.6 * env));
               break;
@@ -365,6 +366,18 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
             case 'tailSwish':
               if (r.tail) r.tail.rotation.z = Math.sin(k * Math.PI * 4) * 0.8 * env;
               break;
+            case 'bodyLick': {
+              // Curl round and lick the flank, with quick little tongue strokes.
+              head.rotation.x += 0.8 * env;
+              head.rotation.y = -1.1 * env + Math.sin(t * 9) * 0.06 * env;
+              head.rotation.z = 0.35 * env;
+              body.rotation.z = 0.1 * env;
+              body.rotation.y = -0.2 * env;
+              open = 0.3 * env * (0.5 + 0.5 * Math.sin(t * 10));
+              eyeY = Math.min(eyeY, 1 - 0.75 * env);
+              r.ears.forEach((e) => (e.rotation.x -= 0.15 * env));
+              break;
+            }
             case 'pawLick': {
               // Cat lifts a front paw and licks it.
               r.legs[0].rotation.x = -1.1 * env;
@@ -396,7 +409,6 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
             case 'bark':
               head.rotation.x -= 0.2 * env + Math.abs(Math.sin(k * Math.PI * 4)) * 0.1;
               open = Math.abs(Math.sin(k * Math.PI * 4)) * env;
-              body.position.y += Math.abs(Math.sin(k * Math.PI * 4)) * 0.03;
               break;
             case 'playBow':
               body.rotation.x = 0.25 * env;
@@ -411,7 +423,6 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
               break;
             case 'flap':
               r.wings.forEach((w, i) => (w.rotation.z = -side(i) * Math.abs(Math.sin(t * 25)) * 1.1 * env));
-              body.position.y += 0.05 * env;
               open = 0.6 * env;
               break;
             case 'lookAround':
@@ -425,8 +436,7 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
     }
     case 'select': {
       const k = clamp(1 - mt / 1.6, 0, 1);
-      body.position.y = Math.abs(Math.sin(mt * 7)) * 0.18 * k;
-      body.rotation.y = mt < 0.9 ? (mt / 0.9) * Math.PI * 2 : 0;
+      body.rotation.y = Math.sin(mt * 2.5) * 0.12 * k;
       head.rotation.x = -0.15;
       open = 0.5 * k;
       r.wings.forEach((w, i) => (w.rotation.z = -side(i) * Math.abs(Math.sin(mt * 18)) * 0.8 * k));
@@ -435,8 +445,7 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
     }
     case 'walk': {
       const f = kind === 'rabbit' ? 8 : 10;
-      body.position.y = Math.abs(Math.sin(t * f)) * (kind === 'rabbit' ? 0.08 : 0.025);
-      if (kind === 'rabbit') body.rotation.x = Math.sin(t * f) * 0.08;
+      body.rotation.z = Math.sin(t * f * 0.5) * 0.03;
       r.legs.forEach((l, i) => (l.rotation.x = Math.sin(t * f + (i % 2 ? Math.PI : 0) + (i > 1 ? Math.PI : 0)) * 0.45));
       r.wings.forEach((w, i) => (w.rotation.z = -side(i) * (0.2 + Math.sin(t * 14) * 0.15)));
       wagTail(6, 0.3);
@@ -445,7 +454,6 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
     }
     case 'excited': {
       // Food is coming! Little bounces, perked ears, wagging tail.
-      body.position.y = Math.abs(Math.sin(mt * 9)) * 0.06;
       body.rotation.z = Math.sin(mt * 9) * 0.05;
       r.ears.forEach((e, i) => (e.rotation.x = 0.25 + Math.sin(mt * 12 + i) * 0.1));
       r.wings.forEach((w, i) => (w.rotation.z = -side(i) * Math.abs(Math.sin(mt * 16)) * 0.6));
@@ -503,8 +511,7 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
       break;
     }
     case 'happy': {
-      const hop = Math.abs(Math.sin(mt * 6));
-      body.position.y = hop * (kind === 'dog' ? 0.14 : 0.18);
+      const hop = 0.5 + 0.5 * Math.sin(mt * 3);
       body.scale.set(1 + (1 - hop) * 0.06, 1 - (1 - hop) * 0.06, 1 + (1 - hop) * 0.06);
       head.rotation.x = -0.2;
       head.rotation.z = Math.sin(mt * 6) * 0.12;
@@ -546,7 +553,6 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
       // Giggles when tapped.
       const k = clamp(1 - mt / 1.2, 0, 1);
       body.rotation.z = Math.sin(mt * 22) * 0.12 * k;
-      body.position.y = Math.abs(Math.sin(mt * 11)) * 0.05 * k;
       eyeY = 0.12;
       open = 0.5 + 0.3 * Math.sin(mt * 22);
       r.ears.forEach((e, i) => (e.rotation.x = Math.sin(mt * 18 + i) * 0.4 * k));
@@ -569,7 +575,7 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
   a.lookYaw = damp(a.lookYaw, tYaw, 8, dt);
   a.lookPitch = damp(a.lookPitch, tPitch, 8, dt);
   if (LOOKING_MOODS.includes(mood)) {
-    head.rotation.y = head.rotation.y * 0.3 + a.lookYaw;
+    head.rotation.y = head.rotation.y * (a.fidget ? 1 : 0.3) + a.lookYaw;
     head.rotation.x += a.lookPitch;
   }
 

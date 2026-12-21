@@ -103,7 +103,7 @@ async function glbPet(model: ModelRef): Promise<PetModel> {
       }
       mixer.update(dt);
       // Small procedural extras so moods read clearly even if the GLB lacks some clips.
-      scene.parent!.position.y = mood === 'happy' || mood === 'select' ? Math.abs(Math.sin(t * 6)) * 0.08 : 0;
+      scene.parent!.position.y = 0;
       scene.parent!.rotation.z = mood === 'confused' ? Math.sin(t * 2) * 0.08 : 0;
     },
     dispose() {

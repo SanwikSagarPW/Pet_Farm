@@ -247,6 +247,102 @@ export function furMesh(
   m.add(shells);
   return m;
 }
+// ---- Feathers: overlapping scales with a generated normal map, so light catches every feather. ----
+let featherTextures: { map: THREE.CanvasTexture; normal: THREE.CanvasTexture } | null = null;
+function getFeatherTextures() {
+  if (featherTextures) return featherTextures;
+  const S = 128, cell = 16;
+  const height = document.createElement('canvas');
+  height.width = height.height = S;
+  const hc = height.getContext('2d')!;
+  hc.fillStyle = '#202020';
+  hc.fillRect(0, 0, S, S);
+  // Rows are drawn top to bottom so each row of feathers overlaps the one above it.
+  for (let row = -1; row <= S / cell; row++) {
+    for (let col = -1; col <= S / cell; col++) {
+      const cx = col * cell + (((row % 2) + 2) % 2 ? cell / 2 : 0), cy = row * cell;
+      const g = hc.createRadialGradient(cx, cy + 3, 1, cx, cy + 3, cell * 0.8);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(1, '#383838');
+      hc.fillStyle = g;
+      hc.beginPath();
+      hc.arc(cx, cy, cell * 0.66, 0, Math.PI * 2);
+      hc.fill();
+      hc.strokeStyle = 'rgba(255,255,255,0.5)'; // the central shaft of the feather
+      hc.lineWidth = 1.5;
+      hc.beginPath();
+      hc.moveTo(cx, cy - cell * 0.2);
+      hc.lineTo(cx, cy + cell * 0.5);
+      hc.stroke();
+    }
+  }
+  const src = hc.getImageData(0, 0, S, S).data;
+  const h = (x: number, y: number) => src[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255;
+
+  const normal = document.createElement('canvas');
+  normal.width = normal.height = S;
+  const nc = normal.getContext('2d')!;
+  const nImg = nc.createImageData(S, S);
+  const albedo = document.createElement('canvas');
+  albedo.width = albedo.height = S;
+  const ac = albedo.getContext('2d')!;
+  const aImg = ac.createImageData(S, S);
+  const strength = 3.2;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = (h(x + 1, y) - h(x - 1, y)) * strength, dy = (h(x, y + 1) - h(x, y - 1)) * strength;
+      const len = Math.hypot(dx, dy, 1);
+      const i = (y * S + x) * 4;
+      nImg.data[i] = (-dx / len * 0.5 + 0.5) * 255;
+      nImg.data[i + 1] = (dy / len * 0.5 + 0.5) * 255;
+      nImg.data[i + 2] = (1 / len * 0.5 + 0.5) * 255;
+      nImg.data[i + 3] = 255;
+      const shade = 185 + 70 * h(x, y); // brighter feather tips, darker gaps between them
+      aImg.data[i] = aImg.data[i + 1] = aImg.data[i + 2] = shade;
+      aImg.data[i + 3] = 255;
+    }
+  }
+  nc.putImageData(nImg, 0, 0);
+  ac.putImageData(aImg, 0, 0);
+
+  const make = (c: HTMLCanvasElement, srgb: boolean) => {
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1.4, 1.4);
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    t.userData.shared = true;
+    return t;
+  };
+  featherTextures = { map: make(albedo, true), normal: make(normal, false) };
+  return featherTextures;
+}
+
+const featherMaterials = new Map<string, THREE.Material>();
+
+/** Like `mesh()`, but covered in feathers (colour map + normal map). */
+export function featherMesh(
+  g: THREE.BufferGeometry,
+  color: string,
+  pos: [number, number, number] = [0, 0, 0],
+  scale: [number, number, number] | number = 1,
+  rot: [number, number, number] = [0, 0, 0],
+) {
+  let mat = featherMaterials.get(color);
+  if (!mat) {
+    const t = getFeatherTextures();
+    mat = new THREE.MeshToonMaterial({ color: vivid(color), map: t.map, normalMap: t.normal, normalScale: new THREE.Vector2(1.3, 1.3), gradientMap: toonGradient() });
+    mat.userData.shared = true;
+    featherMaterials.set(color, mat);
+  }
+  const m = new THREE.Mesh(g, mat);
+  m.position.set(...pos);
+  if (typeof scale === 'number') m.scale.setScalar(scale);
+  else m.scale.set(...scale);
+  m.rotation.set(...rot);
+  return m;
+}
+
 /** Soft round shadow texture used instead of real-time shadows (much cheaper on phones). */
 let blobTex: THREE.Texture | null = null;
 export function blobShadow(size = 1, opacity = 0.28) {
