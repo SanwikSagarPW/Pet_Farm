@@ -9,7 +9,8 @@ import { disposeObject } from './toon';
  * Browsers only allow a handful of WebGL contexts, so instead of one canvas per card there is
  * ONE transparent canvas laid over the page. Each card registers an element; every frame the
  * model for that card is drawn into the element's rectangle (viewport + scissor), clipped by
- * any scrolling parent. Fixed UI with a higher z-index (sheets, bottom bars) stays on top.
+ * any scrolling parent. UI that floats above the cards (bottom buttons, sheets) is marked with
+ * data-over-3d; the canvas is cleared under those elements, so they always stay on top.
  */
 
 interface View {
@@ -105,10 +106,13 @@ function frame(now: number) {
     if (!cr) clipRects.set(c, (cr = c.getBoundingClientRect()));
     return cr;
   };
-  for (const v of views) {
-    if (!v.obj || !v.visible || !v.el.isConnected) continue;
+  // Floating UI (bottom buttons, sheets) marked data-over-3d must stay above the models.
+  const occluders = [...document.querySelectorAll<HTMLElement>('[data-over-3d]')];
+
+  const draw = (v: View) => {
+    if (!v.obj || !v.visible || !v.el.isConnected) return;
     const rect = v.el.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) continue;
+    if (rect.width < 2 || rect.height < 2) return;
     let x0 = Math.max(0, rect.left), y0 = Math.max(0, rect.top), x1 = Math.min(W, rect.right), y1 = Math.min(H, rect.bottom);
     for (const c of v.clips) {
       const cr = clipRect(c);
@@ -117,7 +121,7 @@ function frame(now: number) {
       x1 = Math.min(x1, cr.right);
       y1 = Math.min(y1, cr.bottom);
     }
-    if (x1 - x0 < 1 || y1 - y0 < 1) continue;
+    if (x1 - x0 < 1 || y1 - y0 < 1) return;
 
     v.t += dt;
     v.obj.rotation.y = v.kind === 'food' ? v.base + v.t * 0.6 : v.base + Math.sin(v.t * 0.7) * 0.35;
@@ -126,7 +130,24 @@ function frame(now: number) {
     r.setViewport(rect.left, H - rect.bottom, rect.width, rect.height);
     r.setScissor(x0, H - y1, x1 - x0, y1 - y0);
     r.render(v.scene, v.camera);
+  };
+
+  // 1. Models that live in the normal page (cards, trays).
+  const onTop: View[] = [];
+  for (const v of views) {
+    if (occluders.some((o) => o.contains(v.el))) onTop.push(v);
+    else draw(v);
   }
+  // 2. Clear the canvas under floating UI so it covers those models...
+  for (const el of occluders) {
+    const o = el.getBoundingClientRect();
+    if (o.width < 1 || o.height < 1 || o.bottom < 0 || o.top > H) continue;
+    const x0 = Math.max(0, o.left), y0 = Math.max(0, o.top), x1 = Math.min(W, o.right), y1 = Math.min(H, o.bottom);
+    r.setScissor(x0, H - y1, x1 - x0, y1 - y0);
+    r.clear();
+  }
+  // 3. ...then draw the models that belong to the floating UI itself (e.g. the food in its info sheet).
+  for (const v of onTop) draw(v);
 }
 function frameObject(v: View) {
   const obj = v.obj!;
