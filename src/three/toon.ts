@@ -273,11 +273,11 @@ function softGradient() {
 const FEATHER_GLSL = /* glsl */ `
   varying vec3 vFeatherPos;
   varying vec3 vFeatherNormal;
+  varying vec3 vFeatherDir;
   uniform float uBelly;
+  uniform vec3 uScl;
 
   float fHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-  vec3 fHash3(vec3 p) { return vec3(fHash(p), fHash(p + 13.7), fHash(p + 27.1)); }
-
   float fNoise(vec3 x) {
     vec3 i = floor(x), f = fract(x);
     f = f * f * (3.0 - 2.0 * f);
@@ -289,18 +289,53 @@ const FEATHER_GLSL = /* glsl */ `
     for (int i = 0; i < 4; i++) { s += a * fNoise(p); p = p * 2.03 + 11.3; a *= 0.5; }
     return s;
   }
-  // Cellular noise: x = distance to nearest feather centre, y = gap to the second nearest (0 on the edge), z = position inside the feather (top -> bottom).
-  vec3 fCells(vec3 p) {
-    vec3 i = floor(p), f = fract(p);
-    float d1 = 8.0, d2 = 8.0; float dy = 0.0;
-    for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-      vec3 g = vec3(float(x), float(y), float(z));
-      vec3 o = g + 0.15 + 0.7 * fHash3(i + g) - f;
-      float d = dot(o, o);
-      if (d < d1) { d2 = d1; d1 = d; dy = o.y; } else if (d < d2) { d2 = d; }
+
+  // Feathers laid in overlapping rows like roof shingles, all pointing down the body.
+  // Each feather is a teardrop with a central shaft and angled barbs.
+  // Returns (height, shade, aoFromFeatherAbove, unused).
+  vec4 featherAt(float theta, float phi) {
+    const float F_TAU = 6.28318530718;
+    float rowH = 0.055 / uScl.y;           // spacing between rows (radians)
+    float len = rowH * 1.9;                // each feather reaches well over the next row
+    float rxz = 0.5 * (uScl.x + uScl.z);
+    float r0 = floor(theta / rowH);
+    vec4 res = vec4(0.0, 0.8, 0.8, 0.0);
+    float best = -1.0;
+    for (int k = 0; k < 2; k++) {          // 0 = this row, 1 = the row above, which lies on top
+      float r = r0 - float(k);
+      float t = (theta - r * rowH) / len;
+      if (t < 0.0 || t > 1.05) continue;
+      float n = max(4.0, floor(F_TAU * sin(clamp((r + 0.5) * rowH, 0.05, 3.09)) * rxz / 0.062));
+      float u = phi / F_TAU * n + (mod(r, 2.0) > 0.5 ? 0.5 : 0.0);
+      float c0 = floor(u);
+      for (int j = -1; j <= 1; j++) {
+        float c = c0 + float(j);
+        float id = fHash(vec3(r, mod(c, n), 3.7));
+        float tl = t * (0.88 + 0.24 * id);
+        if (tl > 1.0) continue;
+        float x = u - (c + 0.5) + (id - 0.5) * 0.18;
+        float w = 0.7 * pow(sin(3.14159 * tl), 0.5) * (0.55 + 0.45 * tl);
+        if (abs(x) >= w) continue;
+        float xn = x / w;
+        float shaft = 1.0 - smoothstep(0.0, 0.08, abs(xn));
+        float barb = 0.5 + 0.5 * sin((tl * 7.0 - abs(xn) * 1.8) * 6.2832 + id * 6.0);
+        float h = float(k) * 1.2 + (1.0 - xn * xn) * 0.5 + tl * 0.35 + barb * 0.08 + shaft * 0.06;
+        if (h > best) {
+          best = h;
+          float shade = mix(0.84, 1.1, tl)              // darker root, light fluffy tip
+                      * (0.92 + 0.16 * id)              // every feather a slightly different tone
+                      * (0.94 + 0.08 * barb)            // fine barb lines
+                      * mix(1.0, 0.88, xn * xn)         // edges curl away from the light
+                      + shaft * 0.05;
+          // Feathers of the lower row sit in the shadow of the row above.
+          float ao = k == 0 ? mix(0.72, 1.0, smoothstep(0.42, 0.62, t)) : 1.0;
+          res = vec4(h, shade, ao, 0.0);
+        }
+      }
     }
-    return vec3(sqrt(d1), sqrt(d2) - sqrt(d1), dy);
+    return res;
   }
+
   vec3 featherPerturb(vec3 surfPos, vec3 surfNorm, vec2 dHdxy, float faceDir) {
     vec3 sx = normalize(dFdx(surfPos)), sy = normalize(dFdy(surfPos));
     vec3 r1 = cross(sy, surfNorm), r2 = cross(surfNorm, sx);
@@ -309,7 +344,6 @@ const FEATHER_GLSL = /* glsl */ `
     return normalize(abs(det) * surfNorm - grad);
   }
 `;
-
 const featherMaterials = new Map<string, THREE.Material>();
 
 function featherMaterial(color: string, scale: THREE.Vector3, belly: number) {
@@ -321,40 +355,40 @@ function featherMaterial(color: string, scale: THREE.Vector3, belly: number) {
     sh.uniforms.uScl = { value: scale };
     sh.uniforms.uBelly = { value: belly };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vFeatherPos;\nvarying vec3 vFeatherNormal;\nuniform vec3 uScl;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFeatherPos = position * uScl; // real-size coordinates, so every body part gets the same feather size\n  vFeatherNormal = normal;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFeatherPos;\nvarying vec3 vFeatherNormal;\nvarying vec3 vFeatherDir;\nuniform vec3 uScl;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFeatherPos = position * uScl;\n  vFeatherNormal = normal;\n  vFeatherDir = position;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FEATHER_GLSL}`).replace(
       '#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
       {
+        vec3 d = normalize(vFeatherDir);
         vec3 fp = vFeatherPos;
-        // Feathers point down and back: stretch the cells vertically and wobble them with noise.
-        vec3 cp = fp * vec3(18.0, 13.0, 18.0) + (fNoise(fp * 9.0) - 0.5) * 0.9;
-        vec3 c = fCells(cp);
-        float feather = smoothstep(0.0, 0.45, c.y);                // 0 at the overlap, 1 in the middle
-        float tip = clamp(0.5 - c.z * 0.9, 0.0, 1.0);              // lighter towards the lower tip
-        float down = fFbm(fp * 70.0);                              // fine downy grain
-        float patches = fFbm(fp * 4.0);                            // big soft colour patches
-        float h = feather * 0.75 + tip * 0.15 + down * 0.1;
+        // A little noise on the lookup makes feather outlines soft and fluffy instead of perfect.
+        float wob = fNoise(fp * 45.0) - 0.5;
+        float theta = acos(clamp(d.y, -1.0, 1.0)) + wob * 0.025;
+        float phi = atan(d.z, d.x) + wob * 0.04;
+        vec4 f = featherAt(theta, phi);
+        float poles = smoothstep(0.1, 0.35, sqrt(max(0.0, 1.0 - d.y * d.y))); // fade to plain down at the very top and bottom
+        float h = f.x * poles;
 
-        normal = featherPerturb(-vViewPosition, normal, vec2(dFdx(h), dFdy(h)) * 0.45, faceDirection);
+        normal = featherPerturb(-vViewPosition, normal, vec2(dFdx(h), dFdy(h)) * 0.5, faceDirection);
 
+        float down = fFbm(fp * 90.0);
+        float patches = fFbm(fp * 4.0);
         vec3 col = diffuseColor.rgb;
-        col *= mix(0.86, 1.06, feather) * mix(0.94, 1.05, tip);
-        col *= 0.93 + 0.12 * down;
-        col *= 0.92 + 0.16 * patches;
-        // Paler, creamier belly and throat
+        col *= mix(1.0, f.y * f.z, poles);
+        col *= 0.95 + 0.1 * down;
+        col *= 0.93 + 0.14 * patches;
         vec3 n = normalize(vFeatherNormal);
         float belly = uBelly * smoothstep(0.1, 0.85, n.z) * smoothstep(0.55, -0.35, n.y);
-        col = mix(col, mix(col, vec3(1.0, 0.97, 0.78), 0.55), belly);
-        // Fuzzy rim: down catches the light around the edges
-        float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.2);
-        col = mix(col, col * 1.12 + 0.06, rim * (0.4 + 0.4 * down));
+        col = mix(col, mix(col, vec3(1.0, 0.97, 0.8), 0.5), belly);
+        float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.4);
+        col = mix(col, col * 1.12 + 0.05, rim * (0.35 + 0.4 * down));
         diffuseColor.rgb = col;
       }`,
     );
   };
-  mat.customProgramCacheKey = () => 'feather-v2';
+  mat.customProgramCacheKey = () => 'feather-v3';
   mat.userData.shared = true;
   featherMaterials.set(key, mat);
   return mat;
