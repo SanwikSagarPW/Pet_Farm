@@ -43,7 +43,7 @@ export function IconButton({ label, children, className = '', variant = 'seconda
       type="button"
       aria-label={label}
       title={label}
-      className={`press kround kround-${colour[variant]} grid size-16 shrink-0 place-items-center pb-1 ${className}`}
+      className={`press kround kround-${colour[variant]} grid size-14 shrink-0 place-items-center pb-1 ${className}`}
       onClick={(e) => {
         audio.play('tap');
         onClick?.(e);

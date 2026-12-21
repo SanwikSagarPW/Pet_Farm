@@ -50,7 +50,7 @@ export async function startPersonCutout(video: HTMLVideoElement, canvas: HTMLCan
         maskCanvas.height = h;
       }
       const img = maskCtx.createImageData(w, h);
-      for (let i = 0; i < data.length; i++) img.data[i * 4 + 3] = data[i] ? 255 : 0;
+      for (let i = 0; i < data.length; i++) img.data[i * 4 + 3] = data[i] ? 0 : 255;
       maskCtx.putImageData(img, 0, 0);
       mask.close();
 
@@ -58,7 +58,7 @@ export async function startPersonCutout(video: HTMLVideoElement, canvas: HTMLCan
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
       }
-      // Soften the cut-out edge a little so people don't look pasted on.
+      // The model labels people as category 0 and the background as 1, so keep the zeros.
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);

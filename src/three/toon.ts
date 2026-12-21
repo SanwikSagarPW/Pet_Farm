@@ -200,7 +200,10 @@ function furMaterial(color: string, length: number, clear: Clear[]) {
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
           for (int i = 0; i < 4; i++) if (uClear[i].w > 0.0 && distance(vFurPos, uClear[i].xyz) < uClear[i].w) discard;
-          if (furHash(floor(vFurPos * 22.0)) < pow(vLayer, 0.75) * 0.85) discard;`,
+          vec3 fq = vFurPos * 30.0;
+          float fh = furHash(floor(fq));
+          // Round strands that get thinner towards the tip, and a few gaps so the coat looks natural.
+          if (fh < 0.18 || length(fract(fq) - 0.5) > 0.5 * (1.0 - pow(vLayer, 1.3)) * (0.55 + 0.45 * fh)) discard;`,
         )
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.9, 1.05, vLayer);');
     };

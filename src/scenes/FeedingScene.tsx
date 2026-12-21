@@ -264,11 +264,6 @@ export function FeedingScene() {
             )}
           </div>
         )}
-        {ar.mode === 'camera' && ar.status === 'running' && (
-          <p className="pointer-events-none mx-auto mt-2 max-w-xs rounded-3xl bg-bark/60 px-3 py-1.5 text-center text-xs font-semibold text-white">
-            Camera Play: your pet doesn’t stick to the real world. Use the arrows to move it.
-          </p>
-        )}
 
         {hint && !showFeedback && !showQuiz && (
           <div key={hint} data-ui className="pointer-events-auto pop-in mx-auto mt-3 flex max-w-[92%] items-center gap-2 rounded-3xl bg-white/95 py-2 pr-2 pl-4 shadow-soft">
@@ -306,22 +301,25 @@ export function FeedingScene() {
                 </Button>
               </>
             )}
-            {!needsPlacing && (
-              <>
-                <IconButton label="Turn left" variant="ghost" onClick={() => useAR.getState().set({ rotation: ar.rotation - 30 })}>
+          </div>
+        )}
+
+        {inAR && ar.status === 'running' && !needsPlacing && !showFeedback && !showQuiz && (
+          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 grid -translate-y-1/2 gap-1.5 rounded-[2rem] bg-white/55 p-1.5 shadow-soft backdrop-blur ${ar.mode === 'camera' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                <IconButton label="Turn left" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ rotation: ar.rotation - 30 })}>
                   <Icon.Rotate style={{ transform: 'scaleX(-1)' }} />
                 </IconButton>
-                <IconButton label="Turn right" variant="ghost" onClick={() => useAR.getState().set({ rotation: ar.rotation + 30 })}>
+                <IconButton label="Turn right" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ rotation: ar.rotation + 30 })}>
                   <Icon.Rotate />
                 </IconButton>
-                <IconButton label="Smaller" variant="ghost" onClick={() => useAR.getState().set({ sizeBoost: Math.max(0.5, ar.sizeBoost / 1.25) })}>
+                <IconButton label="Smaller" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ sizeBoost: Math.max(0.5, ar.sizeBoost / 1.25) })}>
                   <Icon.Minus />
                 </IconButton>
-                <IconButton label="Bigger" variant="ghost" onClick={() => useAR.getState().set({ sizeBoost: Math.min(4, ar.sizeBoost * 1.25) })}>
+                <IconButton label="Bigger" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ sizeBoost: Math.min(4, ar.sizeBoost * 1.25) })}>
                   <Icon.Plus />
                 </IconButton>
                 {(ar.mode === 'webxr' || ar.mode === 'surface') && (
-                  <IconButton label="Move pet" variant="ghost" onClick={() => useAR.getState().set({ placed: false })}>
+                  <IconButton label="Move pet" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ placed: false })}>
                     <Icon.Move />
                   </IconButton>
                 )}
@@ -330,7 +328,7 @@ export function FeedingScene() {
                     <IconButton
                       key={d}
                       label={`Move ${d}`}
-                      variant="ghost"
+                      variant="ghost" className="size-12!"
                       onClick={() => {
                         const o = ar.offset;
                         const step = 0.2;
@@ -340,12 +338,10 @@ export function FeedingScene() {
                       <Icon.Arrow dir={d} />
                     </IconButton>
                   ))}
-                <IconButton label="Reset" variant="ghost" onClick={() => useAR.getState().set({ rotation: 0, sizeBoost: 1, offset: { x: 0, z: 0 } })}>
+                <IconButton label="Reset" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ rotation: 0, sizeBoost: 1, offset: { x: 0, z: 0 } })}>
                   <Icon.Reset />
                 </IconButton>
-              </>
-            )}
-          </div>
+                        </div>
         )}
 
         {!inAR && phase === 'feeding' && !food && !round.eaten && (
