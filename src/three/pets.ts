@@ -119,7 +119,7 @@ export function buildRabbit(): PetRig {
   r.eyes.push(eL, eR);
   for (const side of [-1, 1]) {
     const outer = side > 0 ? B : W;
-    const ear = pivot([side * 0.09, 0.33, 0], fur(geo.capsule(), outer, [0, 0.2, 0], [0.13, 0.28, 0.07]), mesh(geo.capsule(), P, [0, 0.2, 0.03], [0.07, 0.2, 0.03]));
+    const ear = pivot([side * 0.09, 0.33, 0], furMesh(geo.capsule(), outer, [0, 0.2, 0], [0.15, 0.3, 0.1], [0, 0, 0], 0.03), mesh(geo.capsule(), P, [0, 0.2, 0.045], [0.085, 0.22, 0.04]));
     ear.userData.rest = [0, 0, -side * 0.15];
     h.add(ear);
     r.ears.push(ear);

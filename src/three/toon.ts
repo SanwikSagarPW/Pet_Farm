@@ -147,7 +147,7 @@ export function pivot(pos: [number, number, number] = [0, 0, 0], ...children: TH
 
 /** Shared clock for the fur sway; advanced by the pet animation. */
 export const furTime = { value: 0 };
-const SHELLS = 12;
+const SHELLS = 16;
 const furMaterials = new Map<string, THREE.Material>();
 const shellGeometries = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 
@@ -185,7 +185,8 @@ function furMaterial(color: string, length: number, clear: Clear[]) {
           vFurPos = position;
           vLayer = aLayer;
           vec3 sway = vec3(sin(uTime * 2.0 + position.y * 9.0), -0.35, cos(uTime * 1.7 + position.x * 9.0)) * 0.18;
-          transformed += normalize(normal + sway * aLayer) * uLen * aLayer;`,
+          transformed += normalize(normal + sway * aLayer) * uLen * aLayer;
+          transformed.y -= 0.5 * uLen * aLayer * aLayer; // strands droop under their own weight`,
         );
       sh.fragmentShader = sh.fragmentShader
         .replace(
@@ -200,12 +201,15 @@ function furMaterial(color: string, length: number, clear: Clear[]) {
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
           for (int i = 0; i < 4; i++) if (uClear[i].w > 0.0 && distance(vFurPos, uClear[i].xyz) < uClear[i].w) discard;
-          vec3 fq = vFurPos * 26.0;
+          vec3 fq = vFurPos * 36.0;
           float fh = furHash(floor(fq));
-          // Round strands that get thinner towards the tip, and a few gaps so the coat looks natural.
-          if (fh < 0.06 || length(fract(fq) - 0.5) > 0.78 * (1.0 - pow(vLayer, 1.8)) * (0.6 + 0.4 * fh)) discard;`,
+          // Clumps: neighbouring strands share a length and a tone, like real fur.
+          float ch = furHash(floor(vFurPos * 7.0) + 7.0);
+          if (vLayer > 0.55 + 0.45 * ch) discard;
+          // Round strands that thin out towards the tip, with a few gaps so the coat looks natural.
+          if (fh < 0.05 || length(fract(fq) - 0.5) > 0.7 * (1.0 - pow(vLayer, 1.6)) * (0.6 + 0.4 * fh)) discard;`,
         )
-        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.96, 1.08, vLayer);');
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.9, 1.1, vLayer) * (0.9 + 0.2 * fh) * (0.94 + 0.12 * ch);');
     };
     mat.customProgramCacheKey = () => 'fur-shell';
     mat.userData.shared = true;
