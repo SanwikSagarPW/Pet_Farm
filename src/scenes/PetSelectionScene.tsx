@@ -29,13 +29,16 @@ export function PetSelectionScene() {
         <span className="text-leaf-dark">Feed</span> <span className="text-coral">&amp;</span> <span className="text-sky">Learn</span>
       </h1>
 
+      {animal && (
+        <div className="pop-in mx-auto mt-3 max-w-[90%] rounded-[2rem] bg-white px-5 py-2.5 text-center shadow-soft" key={animal.id}>
+          <p className="text-lg font-bold">{animal.intro}</p>
+        </div>
+      )}
+
       <div className="relative mx-auto w-full max-w-lg flex-1 min-h-48">
         {animal ? (
           <>
             <PetPreview animal={animal} mood="select" className="absolute inset-0" />
-            <div className="pop-in absolute top-2 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-3xl bg-white px-4 py-2 shadow-soft" key={animal.id}>
-              <p className="text-lg font-bold">{animal.intro}</p>
-            </div>
           </>
         ) : (
           <div className="grid h-full place-items-center px-6 text-center">
