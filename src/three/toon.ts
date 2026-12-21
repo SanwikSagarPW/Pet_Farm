@@ -1,0 +1,265 @@
+import * as THREE from 'three';
+
+/**
+ * Shared, cached materials and geometries for all procedural models.
+ * Everything here lives for the whole app session and is reused across pets, foods and
+ * thumbnails, so it must NOT be disposed by individual models.
+ */
+
+let gradient: THREE.DataTexture | null = null;
+function toonGradient() {
+  if (!gradient) {
+    const data = new Uint8Array([150, 150, 150, 255, 215, 215, 215, 255, 255, 255, 255, 255]);
+    gradient = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+    gradient.minFilter = gradient.magFilter = THREE.NearestFilter;
+    gradient.needsUpdate = true;
+  }
+  return gradient;
+}
+
+const materials = new Map<string, THREE.Material>();
+export function toon(color: string, opts: { emissive?: string; transparent?: boolean; opacity?: number } = {}) {
+  const key = `${color}|${opts.emissive ?? ''}|${opts.opacity ?? 1}`;
+  let m = materials.get(key);
+  if (!m) {
+    m = new THREE.MeshToonMaterial({
+      color,
+      gradientMap: toonGradient(),
+      emissive: opts.emissive ?? '#000000',
+      transparent: opts.transparent ?? (opts.opacity ?? 1) < 1,
+      opacity: opts.opacity ?? 1,
+    });
+    m.userData.shared = true;
+    materials.set(key, m);
+  }
+  return m;
+}
+
+const geometries = new Map<string, THREE.BufferGeometry>();
+function cached(key: string, make: () => THREE.BufferGeometry) {
+  let g = geometries.get(key);
+  if (!g) {
+    g = make();
+    g.userData.shared = true;
+    geometries.set(key, g);
+  }
+  return g;
+}
+
+// ---- Quad-only meshes: every primitive below is built from a subdivided box grid, so the
+// topology is pure quads (each quad is split into two triangles only for the GPU). ----
+
+/** Cube-sphere of radius `r` (even quad distribution, no poles). */
+function quadSphere(n: number, r = 1) {
+  const g = new THREE.BoxGeometry(2, 2, 2, n, n, n);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const nr = g.attributes.normal as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const sx = x * Math.sqrt(1 - (y * y) / 2 - (z * z) / 2 + (y * y * z * z) / 3);
+    const sy = y * Math.sqrt(1 - (x * x) / 2 - (z * z) / 2 + (x * x * z * z) / 3);
+    const sz = z * Math.sqrt(1 - (x * x) / 2 - (y * y) / 2 + (x * x * y * y) / 3);
+    p.setXYZ(i, sx * r, sy * r, sz * r);
+    nr.setXYZ(i, sx, sy, sz);
+  }
+  return g;
+}
+
+/** Capsule of radius 0.5 and total height 2, from a cube-sphere with its halves pulled apart. */
+function quadCapsule(n: number) {
+  const g = quadSphere(n, 0.5);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + (p.getY(i) >= 0 ? 0.5 : -0.5));
+  return g;
+}
+
+/** Cylinder (radius 1 at the bottom, `top` at the top, height 1) from a box grid mapped square -> disc. */
+function quadCylinder(top: number, n: number, rows: number) {
+  const g = new THREE.BoxGeometry(1, 1, 1, n, rows, n);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const nr = g.attributes.normal as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const u = p.getX(i) * 2, v = p.getZ(i) * 2, y = p.getY(i);
+    const x = u * Math.sqrt(1 - (v * v) / 2), z = v * Math.sqrt(1 - (u * u) / 2);
+    const rad = THREE.MathUtils.lerp(1, top, y + 0.5);
+    p.setXYZ(i, x * rad, y, z * rad);
+    if (Math.abs(nr.getY(i)) > 0.5) nr.setXYZ(i, 0, Math.sign(nr.getY(i)), 0);
+    else {
+      const l = Math.hypot(x, z) || 1;
+      nr.setXYZ(i, x / l, 0, z / l);
+    }
+  }
+  return g;
+}
+
+function quadRoundBox(r: number) {
+  const g = new THREE.BoxGeometry(1, 1, 1, 4, 4, 4);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const nr = g.attributes.normal as THREE.BufferAttribute;
+  const v = new THREE.Vector3(), inner = new THREE.Vector3();
+  const lim = 0.5 - r;
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    inner.set(THREE.MathUtils.clamp(v.x, -lim, lim), THREE.MathUtils.clamp(v.y, -lim, lim), THREE.MathUtils.clamp(v.z, -lim, lim));
+    v.sub(inner).normalize();
+    nr.setXYZ(i, v.x, v.y, v.z);
+    p.setXYZ(i, inner.x + v.x * r, inner.y + v.y * r, inner.z + v.z * r);
+  }
+  return g;
+}
+
+export const geo = {
+  sphere: (seg = 20) => cached(`sphere${seg}`, () => quadSphere(Math.max(3, Math.round(seg * 0.6)))),
+  cylinder: (top = 1, seg = 16) => cached(`cyl${top}-${seg}`, () => quadCylinder(top, Math.max(2, Math.round(seg / 3)), 2)),
+  cone: (seg = 16) => cached(`cone${seg}`, () => quadCylinder(0.04, Math.max(2, Math.round(seg / 3)), 4)),
+  capsule: () => cached('capsule', () => quadCapsule(7)),
+  box: () => cached('box', () => new THREE.BoxGeometry(1, 1, 1)),
+  roundBox: () => cached('roundbox', () => quadRoundBox(0.1)),
+  torus: (arc = Math.PI * 2) => cached(`torus${arc.toFixed(2)}`, () => new THREE.TorusGeometry(1, 0.32, 10, 24, arc)),
+  circle: () => cached('circle', () => new THREE.CircleGeometry(1, 32)),
+};
+
+export function mesh(
+  g: THREE.BufferGeometry,
+  color: string,
+  pos: [number, number, number] = [0, 0, 0],
+  scale: [number, number, number] | number = 1,
+  rot: [number, number, number] = [0, 0, 0],
+) {
+  const m = new THREE.Mesh(g, toon(color));
+  m.position.set(...pos);
+  if (typeof scale === 'number') m.scale.setScalar(scale);
+  else m.scale.set(...scale);
+  m.rotation.set(...rot);
+  return m;
+}
+
+/** An empty group used as an animation pivot. */
+export function pivot(pos: [number, number, number] = [0, 0, 0], ...children: THREE.Object3D[]) {
+  const g = new THREE.Group();
+  g.position.set(...pos);
+  if (children.length) g.add(...children);
+  return g;
+}
+
+// ---- Fur: shell rendering. The base mesh is drawn normally and a few offset "shells" are
+// drawn on top in ONE instanced draw call; each shell keeps only the strands still tall enough. ----
+
+/** Shared clock for the fur sway; advanced by the pet animation. */
+export const furTime = { value: 0 };
+const SHELLS = 6;
+const furMaterials = new Map<string, THREE.Material>();
+const shellGeometries = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+
+function shellGeometry(g: THREE.BufferGeometry) {
+  let s = shellGeometries.get(g);
+  if (!s) {
+    s = new THREE.InstancedBufferGeometry();
+    s.index = g.index;
+    for (const [name, attr] of Object.entries(g.attributes)) s.setAttribute(name, attr);
+    s.setAttribute('aLayer', new THREE.InstancedBufferAttribute(Float32Array.from({ length: SHELLS }, (_, i) => (i + 1) / SHELLS), 1));
+    (s as THREE.InstancedBufferGeometry).instanceCount = SHELLS;
+    s.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2);
+    s.userData.shared = true;
+    shellGeometries.set(g, s);
+  }
+  return s;
+}
+
+function furMaterial(color: string, length: number) {
+  const key = `${color}|${length.toFixed(4)}`;
+  let m = furMaterials.get(key);
+  if (!m) {
+    const mat = new THREE.MeshToonMaterial({ color, gradientMap: toonGradient() });
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = furTime;
+      sh.uniforms.uLen = { value: length };
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aLayer;\nvarying vec3 vFurPos;\nvarying float vLayer;\nuniform float uTime;\nuniform float uLen;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vFurPos = position;
+          vLayer = aLayer;
+          vec3 sway = vec3(sin(uTime * 2.0 + position.y * 9.0), -0.35, cos(uTime * 1.7 + position.x * 9.0)) * 0.35;
+          transformed += normalize(normal + sway * aLayer) * uLen * aLayer;`,
+        );
+      sh.fragmentShader = sh.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying vec3 vFurPos;
+          varying float vLayer;
+          float furHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }`,
+        )
+        .replace(
+          '#include <clipping_planes_fragment>',
+          `#include <clipping_planes_fragment>
+          if (furHash(floor(vFurPos * 26.0)) < vLayer * 0.92) discard;`,
+        )
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.85, 1.06, vLayer);');
+    };
+    mat.customProgramCacheKey = () => 'fur-shell';
+    mat.userData.shared = true;
+    furMaterials.set(key, mat);
+    m = mat;
+  }
+  return m;
+}
+
+/** Like `mesh()`, but covered in shader fur of `length` (scene units). */
+export function furMesh(
+  g: THREE.BufferGeometry,
+  color: string,
+  pos: [number, number, number] = [0, 0, 0],
+  scale: [number, number, number] | number = 1,
+  rot: [number, number, number] = [0, 0, 0],
+  length = 0.06,
+) {
+  const m = mesh(g, color, pos, scale, rot);
+  const avg = typeof scale === 'number' ? scale : (scale[0] + scale[1] + scale[2]) / 3;
+  const shells = new THREE.Mesh(shellGeometry(g), furMaterial(color, length / avg));
+  shells.frustumCulled = false;
+  m.add(shells);
+  return m;
+}
+/** Soft round shadow texture used instead of real-time shadows (much cheaper on phones). */
+let blobTex: THREE.Texture | null = null;
+export function blobShadow(size = 1, opacity = 0.28) {
+  if (!blobTex) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const ctx = c.getContext('2d')!;
+    const grd = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+    grd.addColorStop(0, 'rgba(60,45,30,1)');
+    grd.addColorStop(1, 'rgba(60,45,30,0)');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, 64, 64);
+    blobTex = new THREE.CanvasTexture(c);
+    blobTex.userData.shared = true;
+  }
+  const m = new THREE.Mesh(
+    geo.circle(),
+    new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity, depthWrite: false }),
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.002;
+  m.scale.setScalar(size / 2);
+  m.renderOrder = -1;
+  return m;
+}
+
+/** Dispose an object tree, skipping shared cached resources. */
+export function disposeObject(root: THREE.Object3D) {
+  root.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh) o.dispose();
+    const m = o as THREE.Mesh;
+    if (m.geometry && !m.geometry.userData.shared) m.geometry.dispose();
+    const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+    for (const mat of mats) {
+      if (mat.userData.shared) continue;
+      for (const v of Object.values(mat)) if (v instanceof THREE.Texture && !v.userData.shared) v.dispose();
+      mat.dispose();
+    }
+  });
+}

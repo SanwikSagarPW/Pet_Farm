@@ -1,0 +1,528 @@
+import { useFrame, useThree } from '@react-three/fiber';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import * as THREE from 'three';
+import { audio } from '../audio/AudioEngine';
+import { getFood } from '../game/content';
+import { isInBowl } from '../game/FeedingSystem';
+import { useGame } from '../game/store';
+import type { Animal, PetMood } from '../game/types';
+import { dragBus } from './dragBus';
+import { createEffects } from './effects';
+import { createFoodModel, createPetModel, type PetModel } from './models';
+import { buildPetArea, homeFor } from './petArea';
+import { BITE_PERIOD } from './pets';
+import { heartTexture, makeBowl, questionTexture, sprite } from './sprites';
+import { blobShadow, disposeObject, geo, toon } from './toon';
+
+/**
+ * The feeding stage: pet + bowl + food + pet area, in "stage units" (pet ≈ 1 unit tall,
+ * ground y = 0). The AR/3D rigs only move/scale this stage, so gameplay and animation
+ * are identical in every mode.
+ */
+interface Props {
+  animal: Animal;
+  /** DOM element that receives touches on the 3D view (the transparent overlay). */
+  surface: RefObject<HTMLElement | null>;
+  interactive: boolean;
+  onPetHeight?: (h: number) => void;
+}
+
+type FoodMode = 'none' | 'spawn' | 'drag' | 'fly' | 'eaten' | 'return';
+type Act = 'select' | 'idle' | 'walkIn' | 'sniff' | 'eat' | 'chew' | 'yum' | 'happy' | 'walkBack' | 'refuse' | 'confused' | 'tickle';
+
+const BOWL = new THREE.Vector3(0, 0, 0.42);
+const SPAWN = new THREE.Vector3(0.52, 0, 0.78);
+const LIFT = 0.16;
+const MAX_R = 1.6;
+
+const ACT_MOOD: Record<Act, PetMood> = {
+  select: 'select', idle: 'idle', walkIn: 'walk', sniff: 'sniff', eat: 'eat', chew: 'chew', yum: 'yum',
+  happy: 'happy', walkBack: 'walk', refuse: 'refuse', confused: 'confused', tickle: 'tickle',
+};
+
+export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Props) {
+  const { gl, camera } = useThree();
+  const root = useRef<THREE.Group>(null!);
+  const petHolder = useRef<THREE.Group>(null!);
+  const foodHolder = useRef<THREE.Group>(null!);
+  const hint = useRef<THREE.Group>(null!);
+  const ring = useRef<THREE.Mesh>(null!);
+  const foodShadow = useRef<THREE.Mesh>(null!);
+  const [pet, setPet] = useState<PetModel | null>(null);
+  const foodId = useGame((s) => s.foodId);
+
+  const bowlR = animal.bowlSize / 2;
+  const dropR = bowlR + 0.15;
+  const mouth = pet?.mouthForward ?? 0.4;
+  const homeZ = BOWL.z - mouth - 0.32;
+  const eatZ = BOWL.z - mouth + 0.06;
+
+  const bowl = useMemo(() => makeBowl(bowlR, animal.color), [bowlR, animal.color]);
+      // The pet's home area, sized so every pet fits comfortably on it.
+  const areaRadius = Math.round(Math.max(1.2, -homeZ + 0.62) * 20) / 20;
+  const area = useMemo(() => buildPetArea(homeFor(animal.home), areaRadius, animal.color), [animal.home, animal.color, areaRadius]);
+  useEffect(() => () => disposeObject(area), [area]);
+  const shadows = useMemo(() => ({ pet: blobShadow(1, 0.3), bowl: blobShadow(bowlR * 2.6, 0.25), food: blobShadow(0.32, 0.25) }), [bowlR]);
+  const hearts = useMemo(() => [0, 1, 2].map(() => sprite(heartTexture(), 0.16)), []);
+  const question = useMemo(() => sprite(questionTexture(), 0.3), []);
+  const fx = useMemo(() => createEffects(), []);
+  useEffect(() => () => fx.dispose(), [fx]);
+
+  // Mutable per-frame state lives in refs to avoid React re-renders every frame.
+  const st = useRef({
+    act: 'select' as Act,
+    actT: 0,
+    t: 0,
+    petZ: homeZ,
+    willEat: false,
+    limited: false,
+    bites: 0,
+    biteTotal: 4,
+    foodPulse: 0,
+    bowlWobble: 0,
+    prev: new THREE.Vector3(),
+    tilt: new THREE.Vector2(),
+    look: new THREE.Vector3(),
+    food: { mode: 'none' as FoodMode, id: '', pos: SPAWN.clone(), from: new THREE.Vector3(), t: 0, scale: 1, pointerId: -1 },
+  });
+  const setAct = (a: Act) => {
+    st.current.act = a;
+    st.current.actT = 0;
+  };
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
+
+  // ----- Pet loading -----
+  useEffect(() => {
+    let alive = true;
+    let model: PetModel | null = null;
+    createPetModel(animal).then((m) => {
+      if (!alive) return m.dispose();
+      model = m;
+      petHolder.current.add(m.root);
+      m.onEvent((e) => {
+        if (e === 'meow' || e === 'bark' || e === 'flap') audio.petSound(animal.sound);
+        else if (e === 'sniffAir') audio.play('sniff');
+      });
+      setPet(m);
+      onPetHeight?.(m.height);
+      setAct('select');
+      audio.petSound(animal.sound);
+    });
+    return () => {
+      alive = false;
+      if (model) {
+        petHolder.current?.remove(model.root);
+        model.dispose();
+      }
+      setPet(null);
+    };
+  }, [animal, onPetHeight]);
+
+  useEffect(() => {
+    st.current.petZ = homeZ;
+  }, [homeZ]);
+
+  // ----- Food models: built once per food, reused -----
+  const foodCache = useRef(new Map<string, THREE.Object3D>());
+  useEffect(() => {
+    const cache = foodCache.current;
+    return () => {
+      cache.forEach((o) => disposeObject(o));
+      cache.clear();
+    };
+  }, []);
+
+  const showFood = (id: string | undefined) => {
+    const f = st.current.food;
+    const holder = foodHolder.current;
+    holder.clear();
+    if (!id) {
+      f.mode = 'none';
+      f.id = '';
+      return;
+    }
+    f.id = id;
+    const cached = foodCache.current.get(id);
+    if (cached) holder.add(cached);
+    else {
+      const food = getFood(id);
+      if (food)
+        createFoodModel(food).then((o) => {
+          foodCache.current.set(id, o);
+          if (st.current.food.id === id) holder.add(o);
+        });
+    }
+  };
+
+  useEffect(() => {
+    const f = st.current.food;
+    if (f.mode === 'drag' && f.id === foodId) return;
+    if (f.mode === 'fly' || (f.mode === 'eaten' && !foodId)) return;
+    showFood(foodId);
+    if (foodId) {
+      f.mode = 'spawn';
+      f.pos.copy(SPAWN);
+      f.scale = 0.01; // pop in
+      audio.play('pop');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [foodId]);
+
+  // ----- Pointer → stage ground plane -----
+  const ray = useMemo(() => new THREE.Raycaster(), []);
+  const ndc = useMemo(() => new THREE.Vector2(), []);
+  const tmp = useMemo(() => ({ plane: new THREE.Plane(), n: new THREE.Vector3(), p: new THREE.Vector3(), out: new THREE.Vector3() }), []);
+
+  const activeCamera = () => {
+    if (gl.xr.isPresenting) {
+      const xrCam = gl.xr.getCamera() as THREE.ArrayCamera;
+      return (xrCam.cameras?.[0] as THREE.Camera) ?? xrCam;
+    }
+    return camera;
+  };
+  const viewRect = () => (gl.xr.isPresenting ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight } : gl.domElement.getBoundingClientRect());
+
+  const setRay = (x: number, y: number) => {
+    const rect = viewRect();
+    ndc.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+    ray.setFromCamera(ndc, activeCamera());
+  };
+
+  /** Pointer position on the (lifted) ground plane, in stage-local coordinates. */
+  const pointerOnStage = (x: number, y: number) => {
+    setRay(x, y);
+    const m = root.current.matrixWorld;
+    tmp.n.set(0, 1, 0).transformDirection(m);
+    tmp.p.set(0, LIFT, 0).applyMatrix4(m);
+    tmp.plane.setFromNormalAndCoplanarPoint(tmp.n, tmp.p);
+    if (!ray.ray.intersectPlane(tmp.plane, tmp.out)) return null;
+    const local = root.current.worldToLocal(tmp.out.clone());
+    const r = Math.hypot(local.x, local.z);
+    if (r > MAX_R) local.multiplyScalar(MAX_R / r);
+    return local;
+  };
+
+  const toScreen = (localPos: THREE.Vector3) => {
+    const w = root.current.localToWorld(localPos.clone()).project(activeCamera());
+    const rect = viewRect();
+    return { x: rect.left + ((w.x + 1) / 2) * rect.width, y: rect.top + ((1 - w.y) / 2) * rect.height };
+  };
+  const screenDistanceTo = (localPos: THREE.Vector3, x: number, y: number) => {
+    const s = toScreen(localPos);
+    return Math.hypot(s.x - x, s.y - y);
+  };
+
+  const canFeed = () => interactiveRef.current && useGame.getState().phase === 'feeding' && !useGame.getState().round.eaten;
+
+  const flyToBowl = () => {
+    const f = st.current.food;
+    f.mode = 'fly';
+    f.from.copy(f.pos);
+    f.t = 0;
+    audio.play('whoosh');
+  };
+
+  useEffect(() => {
+    const el = surface.current;
+    if (!el) return;
+    const f = st.current.food;
+
+    const onMove = (e: PointerEvent) => {
+      if (f.mode !== 'drag' || e.pointerId !== f.pointerId) return;
+      const p = pointerOnStage(e.clientX, e.clientY);
+      if (p) f.pos.set(p.x, LIFT, p.z);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (f.mode !== 'drag' || e.pointerId !== f.pointerId) return;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (e.type !== 'pointercancel' && isInBowl(f.pos.x, f.pos.z, { x: BOWL.x, z: BOWL.z, radius: dropR })) flyToBowl();
+      else {
+        f.mode = 'return';
+        f.from.copy(f.pos);
+        f.t = 0;
+        audio.play('drop');
+      }
+    };
+    const beginDrag = (pointerId: number, x: number, y: number) => {
+      f.mode = 'drag';
+      f.pointerId = pointerId;
+      f.scale = 1;
+      const p = pointerOnStage(x, y);
+      if (p) f.pos.set(p.x, LIFT, p.z);
+      st.current.prev.copy(f.pos);
+      audio.play('pickup');
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    };
+
+    const onDown = (e: PointerEvent) => {
+      // Ignore touches on UI (buttons, panels); everything else is the 3D view.
+      if (!(e.target instanceof Element) || !el.contains(e.target) || e.target.closest('button,a,input,label,[data-ui]')) return;
+      setRay(e.clientX, e.clientY);
+      if (canFeed() && f.mode === 'spawn') {
+        // When the stage is small (AR), food and bowl can be close on screen: pick the nearer one.
+        const dFood = screenDistanceTo(f.pos, e.clientX, e.clientY);
+        const dBowl = screenDistanceTo(BOWL, e.clientX, e.clientY);
+        if (ray.intersectObject(foodHolder.current, true).length > 0 || (dFood < 70 && dFood <= dBowl)) return beginDrag(e.pointerId, e.clientX, e.clientY);
+        // Tapping the bowl also feeds – easier for small hands.
+        if (ray.intersectObject(bowl, true).length > 0) return flyToBowl();
+        const onPet = ray.intersectObject(petHolder.current, true).length > 0;
+        if (!onPet && dBowl < 60) return flyToBowl();
+      }
+      // Tap the pet: it giggles.
+      if (st.current.act === 'idle' && f.mode !== 'drag' && f.mode !== 'fly' && ray.intersectObject(petHolder.current, true).length > 0) {
+        setAct('tickle');
+        audio.play('giggle');
+        audio.petSound(animal.sound);
+      }
+    };
+
+    el.addEventListener('pointerdown', onDown);
+    if (import.meta.env.DEV) {
+      // Test hook (dev builds only): screen positions + state for automated tests.
+      (window as unknown as { __feedLearn: unknown }).__feedLearn = {
+        bowl: () => toScreen(BOWL),
+        food: () => toScreen(foodHolder.current.position),
+        pet: () => toScreen(new THREE.Vector3(0, (pet?.height ?? 1) * 0.45, st.current.petZ)),
+        foodMode: () => f.mode,
+        act: () => st.current.act,
+      };
+    }
+    const unsub = dragBus.subscribe((id, x, y, pid) => {
+      if (!canFeed() || f.mode === 'fly') return;
+      if (useGame.getState().foodId !== id) useGame.getState().selectFood(id);
+      if (f.id !== id) showFood(id);
+      beginDrag(pid, x, y);
+    });
+    return () => {
+      el.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      unsub();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [surface, dropR, bowl, pet]);
+
+  // ----- Per-frame director -----
+  useFrame((_, rawDt) => {
+    const dt = Math.min(rawDt, 0.05);
+    const s = st.current;
+    const f = s.food;
+    const holder = foodHolder.current;
+    s.actT += dt;
+    s.t += dt;
+    f.t += dt;
+    const foodColor = () => getFood(f.id)?.color ?? '#FFFFFF';
+
+    // ---- Food movement ----
+    if (f.mode === 'spawn') {
+      f.scale = Math.min(1, f.scale + dt * 4);
+      holder.position.set(SPAWN.x, Math.abs(Math.sin(f.t * 3)) * 0.05, SPAWN.z);
+      holder.rotation.set(0, holder.rotation.y + dt * 0.8, 0);
+    } else if (f.mode === 'drag') {
+      holder.position.lerp(f.pos, Math.min(1, dt * 20));
+      // Swing a little in the direction of movement, like it's really being carried.
+      const vx = (holder.position.x - s.prev.x) / dt, vz = (holder.position.z - s.prev.z) / dt;
+      s.tilt.x = THREE.MathUtils.damp(s.tilt.x, THREE.MathUtils.clamp(vz * 0.5, -0.6, 0.6), 10, dt);
+      s.tilt.y = THREE.MathUtils.damp(s.tilt.y, THREE.MathUtils.clamp(-vx * 0.5, -0.6, 0.6), 10, dt);
+      holder.rotation.set(s.tilt.x, holder.rotation.y + dt * 1.5, s.tilt.y);
+    } else if (f.mode === 'fly' || f.mode === 'return') {
+      const k = Math.min(1, f.t / (f.mode === 'fly' ? 0.45 : 0.4));
+      const target = f.mode === 'fly' ? BOWL : SPAWN;
+      holder.position.lerpVectors(f.from, target, k);
+      holder.position.y = THREE.MathUtils.lerp(f.from.y, f.mode === 'fly' ? 0.06 : 0, k) + Math.sin(k * Math.PI) * 0.3;
+      holder.rotation.x = holder.rotation.z = 0;
+      holder.rotation.y += dt * 6 * (1 - k);
+      if (k >= 1) {
+        if (f.mode === 'return') {
+          f.mode = 'spawn';
+          s.foodPulse = 0.6;
+        } else {
+          // Landed in the bowl!
+          s.bowlWobble = 1;
+          s.foodPulse = 1;
+          audio.play('pop');
+          fx.crumbs(new THREE.Vector3(BOWL.x, 0.12, BOWL.z), '#FFF5E6', 6, 0.5);
+          const outcome = useGame.getState().dropFood(f.id);
+          if (!outcome) f.mode = 'spawn';
+          else {
+            f.mode = 'eaten'; // sits in the bowl while the pet decides
+            s.willEat = outcome.eaten;
+            s.limited = outcome.cls === 'LIMITED';
+            s.bites = 0;
+            s.biteTotal = s.limited ? 2 : 4;
+            setAct('walkIn');
+          }
+        }
+      }
+    } else if (f.mode === 'eaten') {
+      holder.position.set(BOWL.x, 0.06, BOWL.z);
+      holder.rotation.x = holder.rotation.z = 0;
+    }
+    s.prev.copy(holder.position);
+    s.foodPulse = Math.max(0, s.foodPulse - dt * 5);
+    const p = s.foodPulse;
+    const fs = f.mode === 'none' ? 0.0001 : Math.max(0.0001, f.scale);
+    holder.scale.set(fs * (1 + 0.15 * p), fs * (1 - 0.3 * p), fs * (1 + 0.15 * p));
+    holder.visible = f.mode !== 'none';
+    foodShadow.current.visible = holder.visible;
+    foodShadow.current.position.set(holder.position.x, 0.003, holder.position.z);
+    foodShadow.current.scale.setScalar(0.16 * fs * Math.max(0.4, 1 - holder.position.y * 1.5));
+    ring.current.visible = f.mode === 'spawn' && canFeed();
+    ring.current.position.set(SPAWN.x, 0.004, SPAWN.z);
+    ring.current.scale.set(0.2 + Math.sin(f.t * 4) * 0.02, 0.2 + Math.sin(f.t * 4) * 0.02, 0.05);
+
+    // Bowl wobble when food lands / during bites
+    s.bowlWobble *= Math.exp(-dt * 4);
+    const w = s.bowlWobble;
+    bowl.rotation.set(Math.sin(s.t * 25) * 0.08 * w, 0, Math.cos(s.t * 21) * 0.08 * w);
+    bowl.scale.set(bowlR * (1 + 0.04 * w), bowlR * (1 - 0.1 * w * Math.abs(Math.sin(s.t * 25))), bowlR * (1 + 0.04 * w));
+
+    // Hint: dots travelling from the food to the bowl
+    hint.current.visible = f.mode === 'spawn' && canFeed();
+    if (hint.current.visible) {
+      hint.current.children.forEach((d, i) => {
+        const k = (f.t * 0.6 + i / hint.current.children.length) % 1;
+        d.position.set(THREE.MathUtils.lerp(SPAWN.x, BOWL.x, k), 0.05 + Math.sin(k * Math.PI) * 0.25, THREE.MathUtils.lerp(SPAWN.z, BOWL.z, k));
+        d.scale.setScalar(0.025 * Math.sin(k * Math.PI) + 0.005);
+      });
+    }
+
+    // ---- Pet acting ----
+    const walkTo = (z: number, speed: number) => {
+      s.petZ = THREE.MathUtils.damp(s.petZ, z, speed, dt);
+    };
+    const petTop = (pet?.height ?? 1) + 0.1;
+    switch (s.act) {
+      case 'select':
+        if (s.actT > 1.6) setAct('idle');
+        break;
+      case 'idle':
+        walkTo(homeZ, 4);
+        break;
+      case 'walkIn':
+        walkTo(eatZ, 5);
+        if (s.actT > 0.7) {
+          setAct('sniff');
+          audio.play('sniff');
+        }
+        break;
+      case 'sniff':
+        if (s.actT > 0.55) setAct(s.willEat ? 'eat' : 'refuse');
+        break;
+      case 'eat': {
+        const biteIdx = Math.min(s.biteTotal, Math.floor(s.actT / BITE_PERIOD + 0.5));
+        while (s.bites < biteIdx) {
+          s.bites++;
+          fx.crumbs(new THREE.Vector3(BOWL.x, 0.14, BOWL.z), foodColor(), 7, 0.9);
+          audio.play('bite');
+          s.foodPulse = 1;
+          s.bowlWobble = Math.max(s.bowlWobble, 0.35);
+        }
+        f.scale = THREE.MathUtils.damp(f.scale, 1 - s.bites / s.biteTotal, 12, dt);
+        if (s.actT > s.biteTotal * BITE_PERIOD + 0.15) {
+          showFood(undefined);
+          setAct('chew');
+          audio.play('munch');
+        }
+        break;
+      }
+      case 'chew':
+        if (s.actT > 0.8) setAct('yum');
+        break;
+      case 'yum':
+        if (s.actT > 0.7) {
+          setAct('happy');
+          fx.sparkle(new THREE.Vector3(0, petTop, s.petZ + 0.1));
+          audio.petSound(animal.sound);
+        }
+        break;
+      case 'happy':
+        walkTo(eatZ - 0.08, 3);
+        if (s.actT > 0.4 && !useGame.getState().reactionDone) useGame.getState().setReactionDone();
+        if (s.actT > (s.limited ? 1.3 : 2)) setAct('walkBack');
+        break;
+      case 'walkBack':
+        walkTo(homeZ, 4);
+        if (s.actT > 0.9) setAct('idle');
+        break;
+      case 'refuse':
+        walkTo(eatZ - 0.12, 4);
+        // Nudge the food back out of the bowl with the nose.
+        if (s.actT > 0.45 && f.mode === 'eaten') {
+          f.mode = 'return';
+          f.from.copy(holder.position);
+          f.t = 0;
+          audio.play('drop');
+        }
+        if (s.actT > 1.3) setAct('confused');
+        break;
+      case 'confused':
+        if (s.actT > 0.3 && !useGame.getState().reactionDone) useGame.getState().setReactionDone();
+        if (s.actT > 1.4) setAct('walkBack');
+        break;
+      case 'tickle':
+        if (s.actT > 1.2) setAct('idle');
+        break;
+    }
+
+    let mood = ACT_MOOD[s.act];
+    const watching = f.mode === 'drag' || f.mode === 'fly';
+    if (s.act === 'idle') {
+      if (Math.abs(s.petZ - homeZ) > 0.03) mood = 'walk';
+      else if (watching && Math.hypot(holder.position.x - BOWL.x, holder.position.z - BOWL.z) < 0.55) mood = 'excited';
+    }
+    if (pet) {
+      if (watching) pet.setLook(s.look.set(holder.position.x, holder.position.y + 0.05, holder.position.z - s.petZ));
+      else pet.setLook(null);
+      pet.update(mood, dt);
+      petHolder.current.position.z = s.petZ;
+      shadows.pet.position.set(0, 0.002, s.petZ);
+      shadows.pet.scale.setScalar(pet.mouthForward * 1.1);
+    }
+    fx.update(dt);
+
+    // Reaction sprites
+    const heartsOn = s.act === 'happy' || s.act === 'tickle';
+    hearts.forEach((h, i) => {
+      h.visible = heartsOn;
+      if (heartsOn) {
+        const k = (s.actT * 0.7 + i / 3) % 1;
+        h.position.set((i - 1) * 0.18, petTop + k * 0.35, s.petZ + 0.1);
+        h.scale.setScalar((s.act === 'tickle' ? 0.11 : 0.16) * (0.6 + 0.4 * Math.sin(k * Math.PI)));
+        (h.material as THREE.SpriteMaterial).opacity = 1 - k;
+      }
+    });
+    question.visible = s.act === 'confused';
+    question.position.set(0.22, petTop + Math.sin(s.actT * 4) * 0.03, s.petZ + 0.1);
+    question.scale.setScalar(0.3 * Math.min(1, s.actT * 5));
+  });
+
+  return (
+    <group ref={root}>
+      <primitive object={area} />
+      <group ref={petHolder} />
+      <primitive object={shadows.pet} />
+      <primitive object={bowl} position={[BOWL.x, 0, BOWL.z]} />
+      <primitive object={shadows.bowl} position={[BOWL.x, 0.002, BOWL.z]} />
+      <group ref={foodHolder} />
+      <primitive object={shadows.food} ref={foodShadow} />
+      <primitive object={fx.group} />
+      <mesh ref={ring} geometry={geo.torus()} material={toon('#FFFFFF', { opacity: 0.85 })} rotation={[-Math.PI / 2, 0, 0]} scale={[0.2, 0.2, 0.05]} />
+      <group ref={hint}>
+        {[0, 1, 2, 3, 4].map((i) => (
+          <mesh key={i} geometry={geo.sphere(8)} material={toon('#FFFFFF', { opacity: 0.9 })} />
+        ))}
+      </group>
+      {hearts.map((h, i) => (
+        <primitive key={i} object={h} />
+      ))}
+      <primitive object={question} />
+    </group>
+  );
+}

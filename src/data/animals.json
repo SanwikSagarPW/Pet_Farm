@@ -1,0 +1,60 @@
+{
+  "animals": [
+    {
+      "id": "rabbit",
+      "name": "Coco",
+      "species": "Rabbit",
+      "tagline": "Hoppy and friendly",
+      "intro": "Hi! I'm Coco the bunny. I love to hop!",
+      "dietTip": "Bunnies need LOTS of hay every day.",
+      "color": "#F18C7B",
+      "model": { "procedural": "rabbit" },
+      "home": "hutch",
+      "sound": "rabbit",
+      "realHeightM": 0.25,
+      "bowlSize": 0.5
+    },
+    {
+      "id": "cat",
+      "name": "Mimi",
+      "species": "Cat",
+      "tagline": "Curious and cuddly",
+      "intro": "Meow! I'm Mimi the cat. I love naps and cuddles!",
+      "dietTip": "Cats are meat-eaters. They need cat food every day.",
+      "color": "#8DC9E8",
+      "model": { "procedural": "cat" },
+      "home": "cathouse",
+      "sound": "cat",
+      "realHeightM": 0.3,
+      "bowlSize": 0.45
+    },
+    {
+      "id": "dog",
+      "name": "Buddy",
+      "species": "Puppy",
+      "tagline": "Playful and waggy",
+      "intro": "Woof woof! I'm Buddy the puppy. Let's play!",
+      "dietTip": "Puppies need puppy food to grow big and strong.",
+      "color": "#83B98A",
+      "model": { "procedural": "dog" },
+      "home": "kennel",
+      "sound": "dog",
+      "realHeightM": 0.35,
+      "bowlSize": 0.5
+    },
+    {
+      "id": "chicken",
+      "name": "Chick",
+      "species": "Baby chicken",
+      "tagline": "Playful and peck-y",
+      "intro": "Cheep cheep! I'm Chick. I love to peck and play!",
+      "dietTip": "Baby chicks need chick feed. It has everything they need to grow.",
+      "color": "#F5CB69",
+      "model": { "procedural": "chick" },
+      "home": "coop",
+      "sound": "chick",
+      "realHeightM": 0.1,
+      "bowlSize": 0.55
+    }
+  ]
+}

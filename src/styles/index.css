@@ -1,0 +1,170 @@
+@import 'tailwindcss';
+@import '@fontsource/nunito/700.css';
+@import '@fontsource/nunito/800.css';
+@import '@fontsource/nunito/900.css';
+@import '@fontsource/nunito-sans/400.css';
+@import '@fontsource/nunito-sans/600.css';
+@import '@fontsource/nunito-sans/700.css';
+
+@theme {
+  --color-leaf: #83b98a;
+  --color-leaf-dark: #5e9a66;
+  --color-cream: #fff5e6;
+  --color-cream-dark: #f6e6cc;
+  --color-sun: #f5cb69;
+  --color-coral: #f18c7b;
+  --color-sky: #8dc9e8;
+  --color-bark: #51463d;
+  --color-bark-soft: #7d7064;
+  --font-display: 'Nunito', ui-rounded, system-ui, sans-serif;
+  --font-body: 'Nunito Sans', system-ui, sans-serif;
+  --shadow-soft: 0 6px 0 rgba(81, 70, 61, 0.12), 0 10px 24px rgba(81, 70, 61, 0.1);
+  --shadow-pop: 0 4px 0 rgba(81, 70, 61, 0.18);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* Full-screen height that ignores mobile browser toolbars (dvh), with a fallback for older browsers. */
+.app-height {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* Older Safari needs the prefixed form of backdrop blur. */
+.backdrop-blur {
+  -webkit-backdrop-filter: blur(8px);
+}
+
+body {
+  background: var(--color-cream);
+  color: var(--color-bark);
+  font-family: var(--font-body);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+
+h1,
+h2,
+h3,
+button {
+  font-family: var(--font-display);
+}
+
+.sky-bg {
+  background: linear-gradient(180deg, #cfe9f6 0%, #e9f5fa 45%, #fff5e6 100%);
+}
+
+.safe-top {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+/* Press feedback for every tappable thing */
+.press {
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 160ms ease;
+}
+.press:active {
+  transform: translateY(3px) scale(0.97);
+  box-shadow: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+@keyframes screen-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.screen-in { animation: screen-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+@keyframes sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: none; }
+}
+.sheet-in { animation: sheet-in 300ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+@keyframes pop-in {
+  0% { opacity: 0; transform: scale(0.6); }
+  70% { opacity: 1; transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+.pop-in { animation: pop-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+@keyframes star-pop {
+  0% { transform: scale(0) rotate(-40deg); }
+  70% { transform: scale(1.25) rotate(8deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+.star-pop { animation: star-pop 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.bob { animation: bob 1.8s ease-in-out infinite; }
+
+@keyframes wiggle {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(-6deg); }
+  75% { transform: rotate(6deg); }
+}
+.wiggle { animation: wiggle 0.5s ease-in-out 2; }
+
+@keyframes drag-hint {
+  0% { transform: translate(0, 0); opacity: 0; }
+  15% { opacity: 1; }
+  70% { transform: translate(-40px, -110px); opacity: 1; }
+  100% { transform: translate(-40px, -110px); opacity: 0; }
+}
+.drag-hint { animation: drag-hint 2.2s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-in, .sheet-in, .pop-in, .star-pop, .bob, .wiggle, .drag-hint { animation: none; }
+}
+
+input[type='range'] {
+  accent-color: var(--color-leaf);
+  height: 32px;
+}
+
+/* Kenney "UI Pack" (CC0) buttons: 9-slice rectangles and round icon buttons. */
+.kbtn {
+  border-style: solid;
+  border-width: 14px 16px 22px;
+  border-image-slice: 36 36 52 fill;
+  border-image-repeat: stretch;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.22);
+}
+.kbtn:disabled { filter: grayscale(0.6) brightness(1.05); }
+.kbtn-green { border-image-source: url('/assets/ui/Green_button_rectangle_depth_gradient.png'); color: #fff; }
+.kbtn-blue { border-image-source: url('/assets/ui/Blue_button_rectangle_depth_gradient.png'); color: #fff; }
+.kbtn-red { border-image-source: url('/assets/ui/Red_button_rectangle_depth_gradient.png'); color: #fff; }
+.kbtn-yellow { border-image-source: url('/assets/ui/Yellow_button_rectangle_depth_gradient.png'); color: var(--color-bark); text-shadow: 0 2px 0 rgba(255, 255, 255, 0.45); }
+.kbtn-grey { border-image-source: url('/assets/ui/Grey_button_rectangle_depth_gradient.png'); color: var(--color-bark); text-shadow: 0 2px 0 rgba(255, 255, 255, 0.6); }
+
+.kround {
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  color: #fff;
+  filter: drop-shadow(0 3px 2px rgba(81, 70, 61, 0.25));
+}
+.kround-green { background-image: url('/assets/ui/Green_button_round_depth_gradient.png'); }
+.kround-blue { background-image: url('/assets/ui/Blue_button_round_depth_gradient.png'); }
+.kround-red { background-image: url('/assets/ui/Red_button_round_depth_gradient.png'); }
+.kround-yellow { background-image: url('/assets/ui/Yellow_button_round_depth_gradient.png'); color: var(--color-bark); }
+.kround-grey { background-image: url('/assets/ui/Grey_button_round_depth_gradient.png'); color: var(--color-bark); }
+.kround:disabled { filter: grayscale(0.7) opacity(0.6); }

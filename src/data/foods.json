@@ -1,0 +1,261 @@
+{
+  "reference": "All values are per 100 g of the food, as eaten (raw unless stated).",
+  "foods": [
+    {
+      "id": "carrot",
+      "name": "Carrot",
+      "category": "Vegetable",
+      "model": { "glb": "models/food/carrot.glb", "procedural": "carrot" },
+      "color": "#F2994A",
+      "kidFact": "Carrots are crunchy and full of vitamin A for your eyes!",
+      "fact": "Carrots get their orange colour from beta-carotene, which the body turns into vitamin A.",
+      "serving": { "text": "1 medium carrot ≈ 61 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 170393, "description": "Carrots, raw" },
+        "values": { "kcal": 41, "protein_g": 0.93, "carbs_g": 9.58, "fat_g": 0.24, "fiber_g": 2.8, "sugars_g": 4.74, "vitaminA_ug": 835, "vitaminC_mg": 5.9, "vitaminK_ug": 13.2, "vitaminB6_mg": 0.138, "calcium_mg": 33, "iron_mg": 0.3, "potassium_mg": 320, "magnesium_mg": 12 }
+      }
+    },
+    {
+      "id": "broccoli",
+      "name": "Broccoli",
+      "category": "Vegetable",
+      "model": { "glb": "models/food/broccoli.glb", "procedural": "broccoli" },
+      "color": "#4E9A51",
+      "kidFact": "Broccoli looks like a tiny tree and has lots of vitamin C!",
+      "fact": "100 g of raw broccoli has about as much vitamin C as a medium orange.",
+      "serving": { "text": "1 spear ≈ 31 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 170379, "description": "Broccoli, raw" },
+        "values": { "kcal": 34, "protein_g": 2.82, "carbs_g": 6.64, "fat_g": 0.37, "fiber_g": 2.6, "sugars_g": 1.7, "vitaminA_ug": 31, "vitaminC_mg": 89.2, "vitaminK_ug": 101.6, "folate_ug": 63, "calcium_mg": 47, "iron_mg": 0.73, "potassium_mg": 316, "magnesium_mg": 21 }
+      }
+    },
+    {
+      "id": "apple",
+      "name": "Apple",
+      "category": "Fruit",
+      "model": { "glb": "models/food/apple.glb", "procedural": "apple" },
+      "color": "#E5534B",
+      "kidFact": "Apples are sweet and juicy. The skin has fibre!",
+      "fact": "Much of an apple's fibre is in its skin. Apple seeds should never be given to pets.",
+      "serving": { "text": "1 medium apple ≈ 182 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 171688, "description": "Apples, raw, with skin" },
+        "values": { "kcal": 52, "protein_g": 0.26, "carbs_g": 13.81, "fat_g": 0.17, "fiber_g": 2.4, "sugars_g": 10.39, "vitaminC_mg": 4.6, "vitaminK_ug": 2.2, "calcium_mg": 6, "iron_mg": 0.12, "potassium_mg": 107, "magnesium_mg": 5 }
+      }
+    },
+    {
+      "id": "banana",
+      "name": "Banana",
+      "category": "Fruit",
+      "model": { "glb": "models/food/banana.glb", "procedural": "banana" },
+      "color": "#F5CB69",
+      "kidFact": "Bananas give quick energy and have potassium for your muscles!",
+      "fact": "Bananas are rich in potassium, a mineral that helps muscles and nerves work.",
+      "serving": { "text": "1 medium banana ≈ 118 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 173944, "description": "Bananas, raw" },
+        "values": { "kcal": 89, "protein_g": 1.09, "carbs_g": 22.84, "fat_g": 0.33, "fiber_g": 2.6, "sugars_g": 12.23, "vitaminC_mg": 8.7, "vitaminB6_mg": 0.367, "calcium_mg": 5, "iron_mg": 0.26, "potassium_mg": 358, "magnesium_mg": 27 }
+      }
+    },
+    {
+      "id": "corn",
+      "name": "Corn",
+      "category": "Grain",
+      "model": { "glb": "models/food/corn.glb", "procedural": "corn" },
+      "color": "#F2C94C",
+      "kidFact": "Corn gives energy from carbohydrates!",
+      "fact": "Corn is a grain that many farm animals eat as part of a balanced feed.",
+      "serving": { "text": "1 medium ear (kernels) ≈ 102 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 169998, "description": "Corn, sweet, yellow, raw" },
+        "values": { "kcal": 86, "protein_g": 3.27, "carbs_g": 18.7, "fat_g": 1.35, "fiber_g": 2.0, "sugars_g": 6.26, "vitaminC_mg": 6.8, "thiamin_mg": 0.155, "folate_ug": 42, "iron_mg": 0.52, "potassium_mg": 270, "magnesium_mg": 37, "phosphorus_mg": 89 }
+      }
+    },
+    {
+      "id": "lettuce",
+      "name": "Lettuce",
+      "category": "Leafy green",
+      "model": { "glb": "models/food/cabbage.glb", "procedural": "lettuce" },
+      "color": "#8FD16F",
+      "kidFact": "Lettuce is light and full of water. Great for a crunchy snack!",
+      "fact": "Green leaf lettuce is mostly water but still has vitamins A and K.",
+      "serving": { "text": "1 big outer leaf ≈ 24 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 169249, "description": "Lettuce, green leaf, raw" },
+        "values": { "kcal": 15, "protein_g": 1.36, "carbs_g": 2.87, "fat_g": 0.15, "fiber_g": 1.3, "sugars_g": 0.78, "vitaminA_ug": 370, "vitaminC_mg": 9.2, "vitaminK_ug": 126.3, "folate_ug": 38, "calcium_mg": 36, "iron_mg": 0.86, "potassium_mg": 194 }
+      }
+    },
+    {
+      "id": "wheat",
+      "name": "Wheat",
+      "category": "Grain",
+      "model": { "procedural": "wheat" },
+      "color": "#D9A65A",
+      "kidFact": "Bread is made from wheat! It gives lots of energy.",
+      "fact": "Wheat grains are packed with starch, a carbohydrate that gives energy.",
+      "serving": { "text": "1 cup of grains ≈ 192 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 168890, "description": "Wheat, hard red winter" },
+        "values": { "kcal": 327, "protein_g": 12.61, "carbs_g": 71.18, "fat_g": 1.54, "fiber_g": 12.2, "sugars_g": 0.41, "thiamin_mg": 0.383, "vitaminB6_mg": 0.3, "iron_mg": 3.19, "magnesium_mg": 126, "zinc_mg": 2.65, "selenium_ug": 70.7, "phosphorus_mg": 288, "potassium_mg": 363 }
+      }
+    },
+    {
+      "id": "hay",
+      "name": "Hay",
+      "category": "Forage",
+      "model": { "procedural": "hay" },
+      "color": "#E3C16F",
+      "kidFact": "Hay is dried grass. Bunnies munch it all day!",
+      "fact": "Hay is dried grass. Its long fibres keep plant-eaters' tummies working and wear down rabbit teeth, which never stop growing.",
+      "serving": { "text": "A rabbit needs a pile of hay about as big as its body every day", "source": "rspca_rabbit" },
+      "nutrition": {
+        "source": { "id": "feedipedia_timothy", "description": "Timothy hay, average values converted from 88% dry matter to 'as fed'" },
+        "note": "Hay is animal food, so it is not measured in food calories. Values change a lot with the type of grass and when it was cut.",
+        "values": { "protein_g": 8.0, "fat_g": 2.0, "fiber_g": 31.3, "sugars_g": 10.1, "calcium_mg": 290, "iron_mg": 8.1, "potassium_mg": 1778, "magnesium_mg": 132, "phosphorus_mg": 185, "zinc_mg": 2.3 }
+      }
+    },
+    {
+      "id": "milk",
+      "name": "Milk",
+      "category": "Dairy",
+      "model": { "glb": "models/food/carton.glb", "procedural": "milk" },
+      "color": "#EAF4FB",
+      "kidFact": "Milk has calcium to help build strong bones and teeth!",
+      "fact": "Milk is a great calcium source for people, but most grown-up animals can't digest milk sugar (lactose) well.",
+      "serving": { "text": "1 cup ≈ 244 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 171265, "description": "Milk, whole, 3.25% milkfat, with added vitamin D" },
+        "values": { "kcal": 61, "protein_g": 3.15, "carbs_g": 4.8, "fat_g": 3.25, "fiber_g": 0, "sugars_g": 5.05, "vitaminA_ug": 46, "vitaminD_ug": 1.3, "vitaminB12_ug": 0.45, "calcium_mg": 113, "phosphorus_mg": 84, "potassium_mg": 132 }
+      }
+    },
+    {
+      "id": "egg",
+      "name": "Egg",
+      "category": "Animal product",
+      "model": { "glb": "models/food/egg.glb", "procedural": "egg" },
+      "color": "#F7E7CE",
+      "kidFact": "Eggs are full of protein to help bodies grow!",
+      "fact": "Eggs are rich in protein and choline. Eggs for pets should always be cooked.",
+      "serving": { "text": "1 large egg ≈ 50 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 171287, "description": "Egg, whole, raw, fresh" },
+        "values": { "kcal": 143, "protein_g": 12.56, "carbs_g": 0.72, "fat_g": 9.51, "fiber_g": 0, "vitaminA_ug": 160, "vitaminD_ug": 2.0, "vitaminB12_ug": 0.89, "choline_mg": 293.8, "selenium_ug": 30.7, "iron_mg": 1.75, "phosphorus_mg": 198 }
+      }
+    },
+    {
+      "id": "peas",
+      "name": "Peas",
+      "category": "Vegetable",
+      "model": { "procedural": "peas" },
+      "color": "#7BC86C",
+      "kidFact": "Peas are little green balls with protein and fibre!",
+      "fact": "Peas are legumes, so they have more protein than most vegetables.",
+      "serving": { "text": "1 cup ≈ 145 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 170419, "description": "Peas, green, raw" },
+        "values": { "kcal": 81, "protein_g": 5.42, "carbs_g": 14.45, "fat_g": 0.4, "fiber_g": 5.7, "sugars_g": 5.67, "vitaminC_mg": 40, "vitaminK_ug": 24.8, "thiamin_mg": 0.266, "folate_ug": 65, "iron_mg": 1.47, "zinc_mg": 1.24, "potassium_mg": 244 }
+      }
+    },
+    {
+      "id": "spinach",
+      "name": "Spinach",
+      "category": "Leafy green",
+      "model": { "procedural": "spinach" },
+      "color": "#2F7D4A",
+      "kidFact": "Spinach has iron to help your blood carry air around your body!",
+      "fact": "Spinach is rich in vitamin K and iron, but it also has oxalates, which is why animals only get a little.",
+      "serving": { "text": "1 cup of leaves ≈ 30 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 168462, "description": "Spinach, raw" },
+        "values": { "kcal": 23, "protein_g": 2.86, "carbs_g": 3.63, "fat_g": 0.39, "fiber_g": 2.2, "sugars_g": 0.42, "vitaminA_ug": 469, "vitaminC_mg": 28.1, "vitaminK_ug": 482.9, "folate_ug": 194, "calcium_mg": 99, "iron_mg": 2.71, "magnesium_mg": 79, "potassium_mg": 558 }
+      }
+    },
+    {
+      "id": "oats",
+      "name": "Oats",
+      "category": "Grain",
+      "model": { "procedural": "oats" },
+      "color": "#E8D3A9",
+      "kidFact": "Oats make yummy porridge and give long-lasting energy!",
+      "fact": "Oats have more protein and fat than most other grains.",
+      "serving": { "text": "1 cup ≈ 156 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 169705, "description": "Oats" },
+        "values": { "kcal": 389, "protein_g": 16.89, "carbs_g": 66.27, "fat_g": 6.9, "fiber_g": 10.6, "thiamin_mg": 0.763, "iron_mg": 4.72, "magnesium_mg": 177, "zinc_mg": 3.97, "phosphorus_mg": 523, "potassium_mg": 429 }
+      }
+    },
+    {
+      "id": "sunflower_seeds",
+      "name": "Sunflower Seeds",
+      "category": "Seed",
+      "model": { "procedural": "sunflower_seeds" },
+      "color": "#6B5B4B",
+      "kidFact": "Tiny seeds with lots of fat and vitamin E. Just a few is enough!",
+      "fact": "Sunflower seeds are about half fat, so a small amount has a lot of energy.",
+      "serving": { "text": "1 cup of kernels ≈ 140 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 170562, "description": "Seeds, sunflower seed kernels, dried" },
+        "values": { "kcal": 584, "protein_g": 20.78, "carbs_g": 20.0, "fat_g": 51.46, "fiber_g": 8.6, "sugars_g": 2.62, "vitaminE_mg": 35.17, "vitaminB6_mg": 1.345, "thiamin_mg": 1.48, "folate_ug": 227, "magnesium_mg": 325, "selenium_ug": 53, "zinc_mg": 5, "iron_mg": 5.25, "phosphorus_mg": 660 }
+      }
+    },
+    {
+      "id": "chocolate",
+      "name": "Chocolate",
+      "category": "Sweet",
+      "model": { "glb": "models/food/chocolate.glb", "procedural": "chocolate" },
+      "color": "#6B3E2E",
+      "kidFact": "Chocolate is a people treat. It is NOT safe for animals!",
+      "fact": "Chocolate contains theobromine, which animals can't break down well. Dark chocolate has the most.",
+      "serving": { "text": "1 ounce ≈ 28 g", "source": "usda" },
+      "nutrition": {
+        "source": { "id": "usda", "fdcId": 170273, "description": "Chocolate, dark, 70-85% cacao solids" },
+        "values": { "kcal": 598, "protein_g": 7.79, "carbs_g": 45.9, "fat_g": 42.63, "fiber_g": 10.9, "sugars_g": 23.99, "iron_mg": 11.9, "magnesium_mg": 228, "potassium_mg": 715, "zinc_mg": 3.31, "theobromine_mg": 802 }
+      }
+    },
+    {
+      "id": "chick_feed",
+      "name": "Chick Feed",
+      "category": "Complete feed",
+      "model": { "procedural": "chick_feed" },
+      "color": "#C98B4E",
+      "kidFact": "Special crumbs made just for baby chicks, with everything they need!",
+      "fact": "Chick starter feed is a complete feed: it is mixed so a growing chick gets all the protein, energy, vitamins and minerals it needs.",
+      "serving": { "text": "Chicks peck at it all day from a feeder", "source": "merck_poultry" },
+      "nutrition": {
+        "source": { "id": "nrc_poultry", "description": "Typical chick starter targets for chicks 0–6 weeks (NRC, 1994). Each brand's label differs." },
+        "note": "Energy is metabolisable energy for chickens.",
+        "values": { "kcal": 285, "protein_g": 18, "calcium_mg": 900, "phosphorus_mg": 400 }
+      }
+    },
+    {
+      "id": "cat_food",
+      "name": "Cat Food",
+      "category": "Complete pet food",
+      "model": { "glb": "models/food/can.glb", "procedural": "cat_food" },
+      "color": "#B5714A",
+      "kidFact": "Cat food is made with meat, because cats are meat-eaters!",
+      "fact": "Cats must get taurine from their food, so a complete cat food includes it. Cats can't stay healthy on dog food or vegetables.",
+      "serving": { "text": "Follow the amount on the cat food label", "source": "aafco" },
+      "nutrition": {
+        "source": { "id": "aafco", "description": "AAFCO minimum levels for a complete adult cat food, per 100 g of dry matter. Each brand's label differs." },
+        "note": "These are minimum levels a complete cat food must reach, not the values of one product.",
+        "values": { "protein_g": 26, "fat_g": 9, "calcium_mg": 600, "phosphorus_mg": 500 }
+      }
+    },
+    {
+      "id": "dog_food",
+      "name": "Puppy Food",
+      "category": "Complete pet food",
+      "model": { "procedural": "dog_food" },
+      "color": "#9C5B33",
+      "kidFact": "Puppy food has extra protein and calcium to help puppies grow!",
+      "fact": "Growing puppies need more protein, calcium and phosphorus than grown-up dogs, so puppy food is made differently from adult dog food.",
+      "serving": { "text": "Follow the amount on the puppy food label", "source": "aafco" },
+      "nutrition": {
+        "source": { "id": "aafco", "description": "AAFCO minimum levels for a complete puppy (growth) food, per 100 g of dry matter. Each brand's label differs." },
+        "note": "These are minimum levels a complete puppy food must reach, not the values of one product.",
+        "values": { "protein_g": 22.5, "fat_g": 8.5, "calcium_mg": 1200, "phosphorus_mg": 1000 }
+      }
+    }
+  ]
+}

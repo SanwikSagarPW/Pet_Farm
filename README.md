@@ -1,0 +1,140 @@
+# Feed & Learn 🥕🐰
+
+A light, free, cross-platform **WebAR** game for children aged 6–12. Pick a pet, learn what is
+in each food, drag food into the bowl, see how the pet reacts and answer a quick question.
+
+- **4 pets:** Coco the rabbit, Mimi the cat, Buddy the puppy and Chick the baby chicken – each with its own home (hutch, cat house, kennel, coop).
+- **18 foods** with real nutrition values (USDA FoodData Central, Feedipedia, NRC, AAFCO).
+- **Animal-specific feeding rules** (Staple / Good extra / Treat / Not safe) with vet-reference sources.
+- **Made for young kids:** big buttons, colour + icon badges, chunky Kenney buttons, tap-the-bowl shortcut.
+- **No backend, no accounts, no paid services.** Progress is stored on the device (localStorage).
+
+## Quick start
+
+Requires Node.js 20+.
+
+```bash
+npm install
+npm run dev -- --host      # https://localhost:5173 (and your Wi-Fi IP for phones)
+```
+
+The dev server uses HTTPS (a self-signed certificate) because phones only allow the camera,
+motion sensors and WebXR on secure pages. On a phone, open the `Network` address shown in the
+terminal and accept the certificate warning.
+
+```bash
+npm run build     # validates content, type-checks, builds to dist/
+npm run preview   # serve the production build
+npm test          # unit tests (feeding rules, learning, progress)
+npm run validate  # check all JSON content only
+```
+
+Deploy `dist/` to any static HTTPS host (GitHub Pages, Netlify, Cloudflare Pages, …). The build
+uses relative paths, so it also works from a sub-folder.
+
+### GitHub Pages (automatic)
+
+`.github/workflows/deploy.yml` tests, builds and deploys on every push to `main`.
+One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+The game is then live at `https://<user>.github.io/<repo>/` (HTTPS, so camera and AR work).
+
+## How to play
+
+1. **Pick a pet** → 2. **Tap foods** to learn about them → 3. **Drag** a food from the basket
+(swipe it up) or from the scene into the bowl – or just tap the bowl → 4. Watch the pet react and
+hear why → 5. Answer one quick question → 6. Collect up to **3 stars**.
+
+## AR modes (all free, no printed marker needed)
+
+| Mode | Where | What it does |
+|---|---|---|
+| **Real AR** | Android Chrome (ARCore) | WebXR hit-test finds any flat surface (floor, table, rug); the pet area is anchored and stays put as you walk around. |
+| **Floor AR** | iPhone/iPad Safari and any phone with motion sensors | Point at the floor or a table and place the pet. Uses the gyroscope, so the pet stays put when you turn the phone; walking around is not tracked (iOS gives web pages no surface detection). Choose **Floor** or **Table** for the right size. |
+| **Camera Play** | Any device with a camera | Pet shown over the camera picture, moved with buttons. Clearly labelled as not world-tracked. |
+| **3D mode** | Everywhere | Full game without camera. Always available. |
+
+The game picks only modes the device supports and falls back automatically (e.g. no motion
+sensors → Camera Play). In every AR mode the pet gets its own **pet area**: grass patch, fence,
+home, water dish, hay/seeds, bushes and flowers.
+
+## Adding content (no code changes)
+
+All content lives in `src/data/`. `npm run validate` (also run by `npm run build`) tells you
+exactly what is missing.
+
+### Add a food
+1. Add an entry to `src/data/foods.json` (id, name, category, kid fact, fact, serving and
+   nutrition values per 100 g with a source).
+2. Add one rule **per animal** in `src/data/feedingRules.json` → `rules.<animalId>.<foodId>`
+   with `class` (`STAPLE` | `SUITABLE` | `LIMITED` | `UNSAFE`), `say` (pet's words), `why` and `sources`.
+3. Model: put a `.glb` in `public/models/foods/` and set `"model": { "glb": "/models/foods/banana.glb" }`.
+   Without a GLB the food gets a coloured placeholder shape automatically.
+
+"Super powers" (nutrients the food is rich in) are calculated from the numbers – nothing to curate.
+
+### Add an animal
+1. Add an entry to `src/data/animals.json` (`realHeightM` = real height in metres for AR scale,
+   `home` = `hutch` | `barn` | `coop` | `cathouse` | `kennel`).
+2. Add a full rule set for it in `feedingRules.json` (at least one `STAPLE`).
+3. Model: `"model": { "glb": "/models/animals/goat.glb", "clips": { "idle": "Idle", "eat": "Eat", "happy": "Jump", "walk": "Walk" } }`.
+   GLBs may use Draco, meshopt and KTX2 compression; decoders load only when needed.
+
+### Add a quiz question
+Add to `src/data/challenges.json`. `tags` decide when it is asked: `food:<id>`,
+`nutrient:<key>` (e.g. `nutrient:fiber_g`), `animal:<id>`, `class:LIMITED`, `safety`.
+
+### Compress models
+```bash
+npx @gltf-transform/cli optimize in.glb out.glb --compress draco --texture-compress ktx2
+```
+
+## Project structure
+
+```
+src/
+  app/        App shell, screen switching, audio unlock
+  scenes/     The 4 screens: PetSelection, FoodSelection, Feeding, Results
+  components/ UI (cards, badges, panels, quiz, tray, sheets)
+  game/       Pure logic: content registry, FeedingSystem, LearningSystem, nutrition, progress, store
+  ar/         capabilities, WebXR session, motion-sensor tracking, camera, AR state
+  three/      3D: procedural pets/foods, pet area, feeding stage, AR rigs, thumbnails
+  audio/      CC0 music + sound effects played with Web Audio (files in public/audio, credits in CREDITS.txt)
+  data/       animals.json, foods.json, feedingRules.json, challenges.json
+scripts/      validate-content.mjs
+```
+
+## Performance notes
+
+- Pets are procedural quad-only meshes (subdivided box grids) with shell-shader fur; foods use CC0 Kenney Food Kit GLBs (public/models/food) with procedural fallbacks; icons and buttons are CC0 Kenney assets (public/assets).
+- Repeated parts (grains, seeds, flowers, straw) use `InstancedMesh`.
+- No real-time shadows (blob shadows instead), no post-processing.
+- Food/pet card images are rendered once by a single temporary WebGL context, then shown as `<img>`.
+- Screens and GLB loaders are code-split; audio is small mono MP3s decoded on first tap.
+- Camera, motion sensors and WebXR sessions are always stopped when leaving AR or the screen.
+
+## Browser support
+
+Works in every browser with **WebGL 2**: Chrome/Edge 87+, Firefox 78+, Safari & iOS/iPadOS 15+,
+Samsung Internet 14+, Opera 73+. The build transpiles JS and lowers/prefixes CSS for these
+targets (`vite.config.ts`). Tested end-to-end in Chromium (Edge), Firefox and WebKit (Safari's engine).
+
+- Browsers without WebGL 2 get a friendly “please update your browser” screen instead of a crash.
+- If the phone drops the 3D canvas (common when switching apps on iOS), it rebuilds automatically.
+- Sound unlocks on the first tap on every browser, including older iOS.
+- The game is AR-only: the best mode for the device is picked and started automatically (WebXR, then Floor AR, then Camera Play); devices with no camera see an explanation instead.
+
+## Pet animations
+
+Every pet has a full set of procedural animations (no download, smooth on low-end phones):
+idle breathing and blinking, random fidgets (sniffing, hops, grooming, paw licks, stretches, meows, play bows, barks, tail wags,
+pecking, wing flaps), watching the food while it is dragged, excitement as it reaches the bowl,
+then **walk → sniff → bites (crumbs fly, food shrinks, bowl wobbles) → chew → “yum” → happy hop with hearts and sparkles**.
+Unsafe food: sniff → polite “no thanks” (lean back, head shake), the food is nudged out → “?”.
+Tap a pet at any time to make it giggle.
+
+## Data sources
+
+- Nutrition: USDA FoodData Central (SR Legacy, FDC IDs in `foods.json`); Feedipedia (timothy hay); NRC (1994) Nutrient Requirements of Poultry (chick starter); AAFCO nutrient profiles (cat and puppy food minimums).
+- Feeding rules: House Rabbit Society, RSPCA, Cornell Feline Health Center, ASPCA Poison Control, WSAVA, AAFCO, Merck Veterinary Manual (links in `feedingRules.json`).
+
+**This is a learning game, not veterinary advice.** Always ask a vet before changing a real animal's diet.
