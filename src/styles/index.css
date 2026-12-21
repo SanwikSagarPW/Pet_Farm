@@ -6,6 +6,10 @@
 @import '@fontsource/nunito-sans/600.css';
 @import '@fontsource/nunito-sans/700.css';
 
+/* Short screens (small phones, any phone in landscape) and landscape phones. */
+@custom-variant short (@media (max-height: 600px));
+@custom-variant land (@media (orientation: landscape) and (max-height: 600px));
+
 @theme {
   --color-leaf: #4fc77c;
   --color-leaf-dark: #2e9e58;
@@ -215,4 +219,26 @@ input[type='range']::-moz-range-thumb {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   touch-action: pan-y;
+}
+
+/* Pet picker: stacked on portrait screens, side by side on landscape phones. */
+.pet-layout {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'info' 'pet' 'cards' 'btn';
+}
+.pet-info { grid-area: info; }
+.pet-stage { grid-area: pet; }
+.pet-cards { grid-area: cards; }
+.pet-btn { grid-area: btn; }
+@media (orientation: landscape) and (max-height: 600px) {
+  .pet-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'pet info' 'pet cards' 'pet btn';
+    align-items: center;
+  }
 }

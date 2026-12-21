@@ -353,8 +353,8 @@ export function featherSkinMaterial() {
           vec4 f = featherAt(acos(clamp(d.y, -1.0, 1.0)) + wob * 0.025, atan(d.z, d.x) + wob * 0.04);
           float amt = smoothstep(0.55, 0.9, vFeather) * smoothstep(0.1, 0.35, sqrt(max(0.0, 1.0 - d.y * d.y)));
           // Noise mask: in some patches the feathers stand out clearly, in others they melt into soft down.
-          float vis = fFbm(vPetPos * 7.0 + 4.3);
-          amt *= mix(0.12, 1.0, smoothstep(0.32, 0.62, vis));
+          float vis = fFbm(vPetPos * 9.0 + 4.3) + 0.25 * fNoise(vPetPos * 26.0);
+          amt *= smoothstep(0.52, 0.6, vis);
           normal = featherPerturb(-vViewPosition, normal, vec2(dFdx(f.x * amt), dFdy(f.x * amt)) * 0.35, faceDirection);
           diffuseColor.rgb *= mix(1.0, f.y * f.z, amt);
           float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.4);

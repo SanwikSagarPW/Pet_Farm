@@ -313,7 +313,7 @@ export function FeedingScene() {
         )}
 
         {inAR && ar.status === 'running' && !needsPlacing && !showFeedback && !showQuiz && (
-          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 grid -translate-y-1/2 gap-1.5 rounded-[2rem] bg-white/55 p-1.5 shadow-soft backdrop-blur ${ar.mode === 'camera' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 grid -translate-y-1/2 gap-1.5 rounded-[2rem] bg-white/55 p-1.5 shadow-soft backdrop-blur ${ar.mode === 'camera' ? 'grid-cols-2 land:grid-cols-5' : 'grid-cols-1 land:grid-cols-6'}`}>
                 <IconButton label="Turn left" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ rotation: ar.rotation - 30 })}>
                   <Icon.Rotate style={{ transform: 'scaleX(-1)' }} />
                 </IconButton>

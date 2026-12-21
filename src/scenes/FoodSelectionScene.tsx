@@ -46,7 +46,7 @@ export function FoodSelectionScene() {
 
       <div className={`no-scrollbar smooth-scroll flex-1 overflow-y-auto px-4 ${food ? 'pb-[46vh]' : 'pb-28'}`}>
         <h2 className="mb-3 text-2xl font-black">What will {animal.name} eat?</h2>
-        <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+        <div className="mx-auto grid max-w-5xl grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6 land:grid-cols-5">
           {foods.map((f) => (
             <FoodCard key={f.id} food={f} animalId={animal.id} selected={f.id === foodId} onSelect={onSelect} />
           ))}
@@ -54,7 +54,7 @@ export function FoodSelectionScene() {
       </div>
 
       {food ? (
-        <section data-over-3d key={food.id} className="sheet-in fixed inset-x-0 bottom-0 z-20 mx-auto flex max-h-[62vh] max-w-lg flex-col rounded-t-[2.5rem] bg-white shadow-[0_-10px_40px_rgba(81,70,61,0.18)]">
+        <section data-over-3d key={food.id} className="sheet-in fixed inset-x-0 bottom-0 z-20 mx-auto flex max-h-[62dvh] max-w-lg flex-col overflow-y-auto rounded-t-[2.5rem] land:max-h-[92dvh] bg-white shadow-[0_-10px_40px_rgba(81,70,61,0.18)]">
           <div className="flex items-center gap-3 px-5 pt-5">
             <Thumb kind="food" id={food.id} alt={food.name} className="size-20" color={food.color} />
             <div className="flex-1">
@@ -72,7 +72,7 @@ export function FoodSelectionScene() {
             </div>
           )}
           <div className="flex gap-3 px-5 pt-3 safe-bottom">
-            <Button className="min-w-[7.5rem]" variant="secondary" size="md" sound="tap" onClick={() => setMore((m) => !m)}>
+            <Button className="min-w-[6rem] short:min-w-0" variant="secondary" size="md" sound="tap" onClick={() => setMore((m) => !m)}>
               {more ? 'Less' : 'More'}
             </Button>
             <Button className="flex-1" sound="select" onClick={() => go('feeding')}>

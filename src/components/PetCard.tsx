@@ -11,9 +11,9 @@ export function PetCard({ animal, selected, onSelect }: { animal: Animal; select
       style={{ ['--tw-ring-color' as string]: animal.color }}
     >
       <div className="grid w-full place-items-center rounded-3xl" style={{ background: `${animal.color}33` }}>
-        <Thumb kind="pet" id={animal.id} color={animal.color} alt={`${animal.name} the ${animal.species}`} className="size-16 sm:size-24" />
+        <Thumb kind="pet" id={animal.id} color={animal.color} alt={`${animal.name} the ${animal.species}`} className="size-16 sm:size-24 short:size-14" />
       </div>
-      <span className="mt-1 text-base font-black sm:text-xl">{animal.name}</span>
+      <span className="mt-1 text-base font-black sm:text-xl short:mt-0 short:text-base">{animal.name}</span>
       <span className="text-[11px] leading-tight font-semibold text-bark-soft sm:text-xs">{animal.species}</span>
     </button>
   );

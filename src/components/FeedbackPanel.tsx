@@ -15,7 +15,7 @@ export function FeedbackPanel({ outcome, onNext }: { outcome: FeedOutcome; onNex
 
   const color = classInfo[outcome.cls].color;
   return (
-    <div data-ui className="pointer-events-auto sheet-in w-full max-w-md rounded-t-[2rem] bg-white p-5 pb-6 shadow-soft safe-bottom sm:rounded-[2rem]" role="dialog" aria-live="polite">
+    <div data-ui className="pointer-events-auto sheet-in max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-[2rem] bg-white p-5 pb-6 shadow-soft safe-bottom sm:rounded-[2rem]" role="dialog" aria-live="polite">
       <div className="flex items-center gap-3">
         <div className="grid size-20 shrink-0 place-items-center rounded-3xl" style={{ background: `${color}33` }}>
           <Thumb kind="food" id={outcome.food.id} color={outcome.food.color} alt={outcome.food.name} className={`size-16 ${outcome.tone === 'warning' ? 'wiggle' : ''}`} />

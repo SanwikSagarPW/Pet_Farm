@@ -17,7 +17,7 @@ export function QuizCard({ question, answer, onAnswer, onDone }: { question: Que
   }, [answered, correct, question.explain]);
 
   return (
-    <div data-ui className="pointer-events-auto sheet-in w-full max-w-md rounded-t-[2rem] bg-white p-5 pb-6 shadow-soft safe-bottom sm:rounded-[2rem]" role="dialog">
+    <div data-ui className="pointer-events-auto sheet-in max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-[2rem] bg-white p-5 pb-6 shadow-soft safe-bottom sm:rounded-[2rem]" role="dialog">
       <div className="mb-1 flex items-center gap-2 text-sm font-black text-sky uppercase">
         <Icon.Star size={18} /> Quick question
       </div>

@@ -44,7 +44,7 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
       }}
     >
       <span className="absolute top-1 right-1 size-3 rounded-full ring-2 ring-white" style={{ background: classInfo[cls as keyof typeof classInfo].color }} />
-      <Thumb kind="food" id={id} alt="" color={color} className="size-14" />
+      <Thumb kind="food" id={id} alt="" color={color} className="size-14 short:size-11" />
       <span className="w-full truncate text-center font-display text-xs font-extrabold">{name}</span>
     </button>
   );
