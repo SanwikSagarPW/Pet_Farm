@@ -146,3 +146,7 @@ Each pet has its own themed world in `src/three/environments` (meadow, living ro
 ## Offline and slow connections
 
 A service worker (`public/sw.js`) caches the game after the first visit. Heavy files (music) are skipped on data-saver / 2G connections, and three.js, React and the app code are split into separate cached chunks.
+
+## People and the pet
+
+In camera-based AR modes a small on-device model (MediaPipe selfie segmenter, Apache-2.0; its runtime loads from a CDN) cuts people out of the camera picture and draws them in front of the pet world, so the world only shows on the floor. On WebXR phones the game asks for depth sensing so real people and objects hide the pet. This is skipped on data-saver, 2G and low-end devices. Nothing is recorded or sent anywhere.

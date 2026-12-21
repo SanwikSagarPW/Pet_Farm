@@ -166,14 +166,17 @@ function shellGeometry(g: THREE.BufferGeometry) {
   return s;
 }
 
-function furMaterial(color: string, length: number) {
-  const key = `${color}|${length.toFixed(4)}`;
+type Clear = [number, number, number, number];
+
+function furMaterial(color: string, length: number, clear: Clear[]) {
+  const key = `${color}|${length.toFixed(4)}|${clear.map((c) => c.map((v) => v.toFixed(3)).join(',')).join(';')}`;
   let m = furMaterials.get(key);
   if (!m) {
     const mat = new THREE.MeshToonMaterial({ color, gradientMap: toonGradient() });
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = furTime;
       sh.uniforms.uLen = { value: length };
+      sh.uniforms.uClear = { value: Array.from({ length: 4 }, (_, i) => new THREE.Vector4(...(clear[i] ?? [0, 0, 0, 0]))) };
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aLayer;\nvarying vec3 vFurPos;\nvarying float vLayer;\nuniform float uTime;\nuniform float uLen;')
         .replace(
@@ -190,11 +193,13 @@ function furMaterial(color: string, length: number) {
           `#include <common>
           varying vec3 vFurPos;
           varying float vLayer;
+          uniform vec4 uClear[4];
           float furHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }`,
         )
         .replace(
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
+          for (int i = 0; i < 4; i++) if (uClear[i].w > 0.0 && distance(vFurPos, uClear[i].xyz) < uClear[i].w) discard;
           if (furHash(floor(vFurPos * 22.0)) < pow(vLayer, 0.75) * 0.85) discard;`,
         )
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.9, 1.05, vLayer);');
@@ -215,10 +220,14 @@ export function furMesh(
   scale: [number, number, number] | number = 1,
   rot: [number, number, number] = [0, 0, 0],
   length = 0.045,
+  /** Fur-free spheres [x, y, z, radius] in the parent's space (eyes, nose, mouth). */
+  clears: Clear[] = [],
 ) {
   const m = mesh(g, color, pos, scale, rot);
   const avg = typeof scale === 'number' ? scale : (scale[0] + scale[1] + scale[2]) / 3;
-  const shells = new THREE.Mesh(shellGeometry(g), furMaterial(color, length / avg));
+  const sc = typeof scale === 'number' ? [scale, scale, scale] : scale;
+  const local = clears.slice(0, 4).map(([x, y, z, r]): Clear => [(x - pos[0]) / sc[0], (y - pos[1]) / sc[1], (z - pos[2]) / sc[2], r / avg]);
+  const shells = new THREE.Mesh(shellGeometry(g), furMaterial(color, length / avg, local));
   shells.frustumCulled = false;
   m.add(shells);
   return m;

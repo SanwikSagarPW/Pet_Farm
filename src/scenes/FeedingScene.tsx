@@ -5,6 +5,7 @@ import { useAR } from '../ar/arStore';
 import { cameraErrorMessage, startCamera, stopCamera } from '../ar/camera';
 import { detectAR, MODE_INFO, type ARMode, type ARSupport } from '../ar/capabilities';
 import { requestOrientationPermission, startOrientation, waitForOrientation, type OrientationTracker } from '../ar/orientation';
+import { personCutoutAllowed, startPersonCutout } from '../ar/personMask';
 import { startWebXR, type XRHandles } from '../ar/webxr';
 import { audio } from '../audio/AudioEngine';
 import { Button, IconButton } from '../components/Button';
@@ -63,6 +64,8 @@ export function FeedingScene() {
   const ar = useAR();
   const surface = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const cutout = useRef<HTMLCanvasElement>(null);
+  const stopCutout = useRef<(() => void) | null>(null);
   const gl = useRef<THREE.WebGLRenderer | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const orientation = useRef<OrientationTracker | null>(null);
@@ -84,6 +87,8 @@ export function FeedingScene() {
     useAR.getState().reset();
     orientation.current?.stop();
     orientation.current = null;
+    stopCutout.current?.();
+    stopCutout.current = null;
     setXr((h) => {
       void h?.end();
       return null;
@@ -121,6 +126,12 @@ export function FeedingScene() {
         }
       }
       useAR.getState().set({ status: 'running', message: '' });
+      // People in the room stay in front of the pet (camera-based modes; WebXR uses depth sensing instead).
+      if (mode !== 'webxr' && cutout.current && personCutoutAllowed()) {
+        startPersonCutout(video.current!, cutout.current)
+          .then((stop) => (useAR.getState().mode ? (stopCutout.current = stop) : stop()))
+          .catch((e) => console.warn('Person cut-out unavailable', e));
+      }
       return null;
     } catch (e) {
       console.warn(`AR mode ${mode} failed`, e);
@@ -215,6 +226,8 @@ export function FeedingScene() {
           />
         </Canvas>
       </ErrorBoundary>
+
+      <canvas ref={cutout} className={`pointer-events-none absolute inset-0 size-full object-cover ${videoOn ? '' : 'hidden'}`} />
 
       {/* Touch layer + all UI. Also the WebXR DOM-overlay root, so the same UI shows in AR. */}
       <div ref={surface} className="absolute inset-0 flex flex-col" style={{ touchAction: 'none' }}>

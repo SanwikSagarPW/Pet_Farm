@@ -50,7 +50,9 @@ export interface PetRig {
 }
 
 const S = geo.sphere;
-const fur = furMesh;
+// Areas (in the current parent's space) that must stay fur-free: eyes, nose, mouth.
+let clears: Array<[number, number, number, number]> = [];
+const fur = (g: THREE.BufferGeometry, color: string, pos?: [number, number, number], scale?: [number, number, number] | number, rot?: [number, number, number]) => furMesh(g, color, pos, scale, rot, undefined, clears);
 
 function eye(pos: [number, number, number], r: number) {
   return pivot(pos, mesh(S(), '#2E2520', [0, 0, 0], r), mesh(S(10), '#FFFFFF', [r * 0.35, r * 0.4, r * 0.75], r * 0.32));
@@ -101,6 +103,7 @@ export function buildRabbit(): PetRig {
   r.body.add(r.tail);
 
   const h = pivot([0, 0.52, 0.2]);
+  clears = [[-0.11, 0.17, 0.27, 0.08], [0.11, 0.17, 0.27, 0.08], [0, 0.1, 0.3, 0.07], [0, 0.005, 0.28, 0.06]];
   h.add(
     fur(S(), W, [0, 0.13, 0.05], [0.27, 0.25, 0.25]),
     fur(S(), W, [0.1, 0.05, 0.2], [0.11, 0.09, 0.1]),
@@ -111,7 +114,7 @@ export function buildRabbit(): PetRig {
   r.nose = pivot([0, 0.1, 0.3], mesh(S(), P, [0, 0, 0], [0.04, 0.03, 0.03]));
   r.mouth = pivot([0, 0.005, 0.275], mesh(S(10), '#7A4E4E', [0, 0, 0], [0.028, 0.03, 0.014]), mesh(geo.box(), '#FFFFFF', [0, 0.014, 0.008], [0.022, 0.014, 0.006]));
   h.add(r.nose, r.mouth);
-  const eL = eye([-0.11, 0.17, 0.25], 0.045), eR = eye([0.11, 0.17, 0.25], 0.045);
+  const eL = eye([-0.11, 0.17, 0.28], 0.045), eR = eye([0.11, 0.17, 0.28], 0.045);
   h.add(eL, eR);
   r.eyes.push(eL, eR);
   for (const side of [-1, 1]) {
@@ -121,6 +124,7 @@ export function buildRabbit(): PetRig {
     h.add(ear);
     r.ears.push(ear);
   }
+  clears = [];
   r.head = h;
   r.body.add(h);
   return r;
@@ -141,7 +145,7 @@ export function buildCat(): PetRig {
   r.body.add(
     fur(S(), O, [0, 0.38, 0], [0.22, 0.2, 0.36]),
     fur(S(), C, [0, 0.33, 0.06], [0.17, 0.15, 0.28]),
-    ...[-0.16, 0, 0.16].map((z) => fur(S(), D, [0, 0.55, z], [0.17, 0.04, 0.06])),
+    ...[-0.16, 0, 0.16].map((z) => mesh(S(), D, [0, 0.55, z], [0.17, 0.04, 0.06])),
   );
   addLegs(r, 0.11, 0.2, -0.2, 0.28, 0.26, 0.055, O, C);
   // Long tail that curls up behind
@@ -149,9 +153,10 @@ export function buildCat(): PetRig {
   r.body.add(r.tail);
 
   const h = pivot([0, 0.6, 0.32]);
+  clears = [[-0.08, 0.11, 0.19, 0.07], [0.08, 0.11, 0.19, 0.07], [0, 0.065, 0.21, 0.06], [0, 0.025, 0.2, 0.06]];
   h.add(
     fur(S(), O, [0, 0.08, 0.02], [0.22, 0.19, 0.19]),
-    fur(S(), D, [0, 0.2, 0.04], [0.1, 0.04, 0.12]),
+    mesh(S(), D, [0, 0.2, 0.04], [0.1, 0.04, 0.12]),
     fur(S(), C, [0.07, 0.02, 0.15], [0.09, 0.07, 0.07]),
     fur(S(), C, [-0.07, 0.02, 0.15], [0.09, 0.07, 0.07]),
     blush([0.15, 0.04, 0.14], 0.04),
@@ -162,7 +167,7 @@ export function buildCat(): PetRig {
   r.nose = pivot([0, 0.065, 0.21], mesh(S(10), P, [0, 0, 0], [0.026, 0.018, 0.015]));
   r.mouth = pivot([0, 0.025, 0.2], mesh(S(10), '#7A4E4E', [0, 0, 0], [0.026, 0.024, 0.012]), mesh(S(10), P, [0, -0.008, 0.006], [0.014, 0.01, 0.006]));
   h.add(r.nose, r.mouth);
-  const eL = eye([-0.08, 0.11, 0.17], 0.042), eR = eye([0.08, 0.11, 0.17], 0.042);
+  const eL = eye([-0.08, 0.11, 0.195], 0.042), eR = eye([0.08, 0.11, 0.195], 0.042);
   h.add(eL, eR);
   r.eyes.push(eL, eR);
   for (const side of [-1, 1]) {
@@ -171,6 +176,7 @@ export function buildCat(): PetRig {
     h.add(ear);
     r.ears.push(ear);
   }
+  clears = [];
   r.head = h;
   r.body.add(h);
   return r;
@@ -187,6 +193,7 @@ export function buildDog(): PetRig {
   r.body.add(r.tail);
 
   const h = pivot([0, 0.68, 0.3]);
+  clears = [[-0.09, 0.14, 0.21, 0.08], [0.09, 0.14, 0.21, 0.08], [0, 0.06, 0.3, 0.08], [0, -0.02, 0.2, 0.08]];
   h.add(
     fur(S(), G, [0, 0.1, 0.02], [0.24, 0.22, 0.22]),
     fur(S(), C, [0, 0.01, 0.18], [0.13, 0.1, 0.12]),
@@ -196,9 +203,9 @@ export function buildDog(): PetRig {
   );
   r.nose = pivot([0, 0.06, 0.3], mesh(S(), '#3B2A22', [0, 0, 0], [0.045, 0.035, 0.03]), mesh(S(8), '#FFFFFF', [0.015, 0.015, 0.022], 0.009));
   // Lower jaw with a pink tongue: opening it shows the tongue (panting, eating, barking)
-  r.jaw = pivot([0, -0.03, 0.14], fur(S(), C, [0, -0.03, 0.06], [0.1, 0.045, 0.09]), mesh(S(10), '#F27A8A', [0, -0.005, 0.1], [0.05, 0.015, 0.06]));
+  r.jaw = pivot([0, -0.03, 0.14], mesh(S(), C, [0, -0.03, 0.06], [0.1, 0.045, 0.09]), mesh(S(10), '#F27A8A', [0, -0.005, 0.1], [0.05, 0.015, 0.06]));
   h.add(r.nose, r.jaw);
-  const eL = eye([-0.09, 0.14, 0.19], 0.05), eR = eye([0.09, 0.14, 0.19], 0.05);
+  const eL = eye([-0.09, 0.14, 0.215], 0.05), eR = eye([0.09, 0.14, 0.215], 0.05);
   h.add(eL, eR);
   r.eyes.push(eL, eR);
   for (const side of [-1, 1]) {
@@ -207,6 +214,7 @@ export function buildDog(): PetRig {
     h.add(ear);
     r.ears.push(ear);
   }
+  clears = [];
   r.head = h;
   r.body.add(h);
   return r;
@@ -215,20 +223,20 @@ export function buildDog(): PetRig {
 export function buildChick(): PetRig {
   const r = newRig('chick', 1.0, 0.36);
   const Y = '#FFD84D', Y2 = '#F7C531', O = '#F59E42';
-  r.body.add(fur(S(), Y, [0, 0.38, 0], [0.33, 0.31, 0.33]));
+  r.body.add(mesh(S(), Y, [0, 0.38, 0], [0.33, 0.31, 0.33]));
   r.tail = pivot([0, 0.42, -0.3], mesh(geo.cone(), Y2, [0, 0, -0.03], [0.08, 0.14, 0.08], [-1.2, 0, 0]));
   r.body.add(r.tail);
   for (const side of [-1, 1]) {
-    const wing = pivot([side * 0.3, 0.43, 0], fur(S(), Y2, [side * 0.02, -0.06, 0], [0.06, 0.15, 0.19]));
+    const wing = pivot([side * 0.3, 0.43, 0], mesh(S(), Y2, [side * 0.02, -0.06, 0], [0.06, 0.15, 0.19]));
     r.wings.push(wing);
     r.body.add(wing);
-    const leg = pivot([side * 0.1, 0.12, 0.02], mesh(geo.cylinder(), O, [0, -0.05, 0], [0.022, 0.12, 0.022]), fur(S(), O, [0, -0.1, 0.035], [0.06, 0.02, 0.07]));
+    const leg = pivot([side * 0.1, 0.12, 0.02], mesh(geo.cylinder(), O, [0, -0.05, 0], [0.022, 0.12, 0.022]), mesh(S(), O, [0, -0.1, 0.035], [0.06, 0.02, 0.07]));
     r.legs.push(leg);
     r.body.add(leg);
   }
   const h = pivot([0, 0.6, 0.04]);
   h.add(
-    fur(S(), Y, [0, 0.15, 0.02], 0.25),
+    mesh(S(), Y, [0, 0.15, 0.02], 0.25),
     mesh(geo.cone(), Y, [0, 0.41, 0], [0.04, 0.12, 0.04], [0, 0, 0.1]),
     mesh(geo.cone(), Y, [0.05, 0.39, -0.02], [0.035, 0.1, 0.035], [0, 0, -0.5]),
     mesh(geo.cone(), Y, [-0.05, 0.39, -0.02], [0.035, 0.1, 0.035], [0, 0, 0.6]),
@@ -241,6 +249,7 @@ export function buildChick(): PetRig {
   const eL = eye([-0.1, 0.19, 0.22], 0.04), eR = eye([0.1, 0.19, 0.22], 0.04);
   h.add(eL, eR);
   r.eyes.push(eL, eR);
+  clears = [];
   r.head = h;
   r.body.add(h);
   return r;

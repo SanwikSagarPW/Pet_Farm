@@ -15,7 +15,9 @@ export async function startWebXR(gl: THREE.WebGLRenderer, overlay: HTMLElement):
   if (!navigator.xr) throw new Error('WebXR not available');
   const session = await navigator.xr.requestSession('immersive-ar', {
     requiredFeatures: ['hit-test'],
-    optionalFeatures: ['dom-overlay', 'anchors', 'light-estimation'],
+    // depth-sensing lets real people and objects hide the pet where the phone supports it.
+    optionalFeatures: ['dom-overlay', 'anchors', 'light-estimation', 'depth-sensing'],
+    depthSensing: { usagePreference: ['gpu-optimized', 'cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] },
     domOverlay: { root: overlay },
   });
   gl.xr.enabled = true;
