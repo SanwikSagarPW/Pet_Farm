@@ -7,13 +7,13 @@
 @import '@fontsource/nunito-sans/700.css';
 
 @theme {
-  --color-leaf: #83b98a;
-  --color-leaf-dark: #5e9a66;
+  --color-leaf: #4fc77c;
+  --color-leaf-dark: #2e9e58;
   --color-cream: #fff5e6;
   --color-cream-dark: #f6e6cc;
-  --color-sun: #f5cb69;
-  --color-coral: #f18c7b;
-  --color-sky: #8dc9e8;
+  --color-sun: #ffc933;
+  --color-coral: #ff7a66;
+  --color-sky: #4db8f0;
   --color-bark: #51463d;
   --color-bark-soft: #7d7064;
   --font-display: 'Nunito', ui-rounded, system-ui, sans-serif;
@@ -59,7 +59,7 @@ button {
 }
 
 .sky-bg {
-  background: linear-gradient(180deg, #cfe9f6 0%, #e9f5fa 45%, #fff5e6 100%);
+  background: linear-gradient(180deg, #7fd0ff 0%, #c4ecff 50%, #fff1cf 100%);
 }
 
 .safe-top {

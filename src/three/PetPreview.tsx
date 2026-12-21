@@ -98,7 +98,7 @@ export function PetPreview({ animal, mood, cheer, className }: { animal: Animal;
         audio.petSound(animal.sound);
       }}
     >
-      <Canvas key={canvasKey} onCreated={onCreated} dpr={[1, 1.75]} camera={{ fov: 32, near: 0.05, far: 30 }} gl={{ alpha: true, antialias: true, powerPreference: 'low-power' }} frameloop="always">
+      <Canvas flat key={canvasKey} onCreated={onCreated} dpr={[1, 1.75]} camera={{ fov: 32, near: 0.05, far: 30 }} gl={{ alpha: true, antialias: true, powerPreference: 'low-power' }} frameloop="always">
         <Lights />
         <Pet key={animal.id} animal={animal} mood={mood} cheer={cheer} tickledAt={tickledAt} />
       </Canvas>

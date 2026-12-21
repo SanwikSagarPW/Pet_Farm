@@ -17,13 +17,21 @@ function toonGradient() {
   return gradient;
 }
 
+/** Pushes a colour towards a richer, more saturated version of itself so everything pops. */
+export function vivid(hex: string) {
+  const c = new THREE.Color(hex);
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  return c.setHSL(hsl.h, Math.min(1, hsl.s * 1.12 + 0.03), hsl.l > 0.85 ? hsl.l : hsl.l * 0.96);
+}
+
 const materials = new Map<string, THREE.Material>();
 export function toon(color: string, opts: { emissive?: string; transparent?: boolean; opacity?: number } = {}) {
   const key = `${color}|${opts.emissive ?? ''}|${opts.opacity ?? 1}`;
   let m = materials.get(key);
   if (!m) {
     m = new THREE.MeshToonMaterial({
-      color,
+      color: vivid(color),
       gradientMap: toonGradient(),
       emissive: opts.emissive ?? '#000000',
       transparent: opts.transparent ?? (opts.opacity ?? 1) < 1,
@@ -172,7 +180,7 @@ function furMaterial(color: string, length: number, clear: Clear[]) {
   const key = `${color}|${length.toFixed(4)}|${clear.map((c) => c.map((v) => v.toFixed(3)).join(',')).join(';')}`;
   let m = furMaterials.get(key);
   if (!m) {
-    const mat = new THREE.MeshToonMaterial({ color, gradientMap: toonGradient() });
+    const mat = new THREE.MeshToonMaterial({ color: vivid(color), gradientMap: toonGradient() });
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = furTime;
       sh.uniforms.uLen = { value: length };
@@ -205,9 +213,9 @@ function furMaterial(color: string, length: number, clear: Clear[]) {
           float fh = furHash(floor(fq));
           // Clumps: neighbouring strands share a length and a tone, like real fur.
           float ch = furHash(floor(vFurPos * 7.0) + 7.0);
-          if (vLayer > 0.55 + 0.45 * ch) discard;
+          if (vLayer > 0.7 + 0.3 * ch) discard;
           // Round strands that thin out towards the tip, with a few gaps so the coat looks natural.
-          if (fh < 0.05 || length(fract(fq) - 0.5) > 0.7 * (1.0 - pow(vLayer, 1.6)) * (0.6 + 0.4 * fh)) discard;`,
+          if (fh < 0.02 || length(fract(fq) - 0.5) > 0.85 * (1.0 - pow(vLayer, 1.9)) * (0.6 + 0.4 * fh)) discard;`,
         )
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.9, 1.1, vLayer) * (0.9 + 0.2 * fh) * (0.94 + 0.12 * ch);');
     };

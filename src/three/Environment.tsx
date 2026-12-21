@@ -6,8 +6,8 @@ import { geo, mesh, toon } from './toon';
 export function Lights() {
   return (
     <>
-      <hemisphereLight args={['#ffffff', '#b9a27f', 1.9]} />
-      <directionalLight position={[2, 4, 3]} intensity={2.1} color="#fff4e0" />
+      <hemisphereLight args={['#ffffff', '#b9a27f', 2.0]} />
+      <directionalLight position={[2, 4, 3]} intensity={2.0} color="#fff4e0" />
     </>
   );
 }
