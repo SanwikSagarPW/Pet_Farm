@@ -105,7 +105,7 @@ scripts/      validate-content.mjs
 
 ## Performance notes
 
-- Pets are procedural quad-only meshes (subdivided box grids) with shell-shader fur; foods use CC0 Kenney Food Kit GLBs (public/models/food) with procedural fallbacks; icons and buttons are CC0 Kenney assets (public/assets).
+- Each pet is ONE continuous skinned mesh: soft shapes are blended into a signed-distance field and polygonised with Surface Nets (quads split into triangles) in src/three/petSculpt.ts, with baked vertex colours, skin weights and fur/feather masks, plus noise colour variation and shell fur / shader feathers; foods use CC0 Kenney Food Kit GLBs (public/models/food) with procedural fallbacks; icons and buttons are CC0 Kenney assets (public/assets).
 - Repeated parts (grains, seeds, flowers, straw) use `InstancedMesh`.
 - No real-time shadows (blob shadows instead), no post-processing.
 - Food/pet card images are rendered once by a single temporary WebGL context, then shown as `<img>`.

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PetMood } from '../game/types';
-import { featherMesh, furMesh, furTime, geo, mesh, pivot, toon } from './toon';
+import { bakeSculpt, Sculpt } from './petSculpt';
+import { featherSkinMaterial, furShellMaterial, furTime, geo, mesh, petSkinMaterial, pivot, shellGeometry, toon } from './toon';
 
 /** Seconds per bite while eating. The feeding director uses the same value to sync crumbs and sounds. */
 export const BITE_PERIOD = 0.46;
@@ -50,16 +51,13 @@ export interface PetRig {
 }
 
 const S = geo.sphere;
-// Areas (in the current parent's space) that must stay fur-free: eyes, nose, mouth.
-let clears: Array<[number, number, number, number]> = [];
-const feather = featherMesh;
-const fur = (g: THREE.BufferGeometry, color: string, pos?: [number, number, number], scale?: [number, number, number] | number, rot?: [number, number, number]) => furMesh(g, color, pos, scale, rot, undefined, clears);
+type V3 = [number, number, number];
 
-function eye(pos: [number, number, number], r: number) {
+function eye(pos: V3, r: number) {
   return pivot(pos, mesh(S(), '#2E2520', [0, 0, 0], r), mesh(S(10), '#FFFFFF', [r * 0.35, r * 0.4, r * 0.75], r * 0.32));
 }
 
-function blush(pos: [number, number, number], r: number) {
+function blush(pos: V3, r: number) {
   const m = new THREE.Mesh(S(12), toon('#F7A1A1', { opacity: 0.75 }));
   m.position.set(...pos);
   m.scale.set(r, r * 0.6, r * 0.3);
@@ -85,33 +83,70 @@ function newRig(kind: Kind, height: number, mouthForward: number): PetRig {
   };
 }
 
+/**
+ * Bakes the sculpt into ONE skinned mesh bound to the rig's pivots, plus (for furry pets)
+ * fur shells over the same mesh. Accessories (eyes, nose, tongue...) stay as small parts.
+ */
+function finish(r: PetRig, s: Sculpt, surface: 'fur' | 'feather') {
+  // Bake in the rest pose (ears have a resting tilt).
+  r.ears.forEach((e) => e.rotation.set(...((e.userData.rest as V3) ?? [0, 0, 0])));
+  const geometry = bakeSculpt(r.kind, r.root, s);
+  r.root.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(s.bones() as unknown as THREE.Bone[]);
+  const body = new THREE.SkinnedMesh(geometry, surface === 'feather' ? featherSkinMaterial() : petSkinMaterial());
+  body.frustumCulled = false;
+  r.root.add(body);
+  body.bind(skeleton);
+  if (surface === 'fur') {
+    const shells = new THREE.SkinnedMesh(shellGeometry(geometry), furShellMaterial());
+    shells.frustumCulled = false;
+    shells.raycast = () => undefined;
+    r.root.add(shells);
+    shells.bind(skeleton);
+  }
+  return r;
+}
+
+/** Four legs in the order front-left, front-right, back-left, back-right; each one bone with a paw. */
+function addLegs(r: PetRig, s: Sculpt, xs: number, zf: number, zb: number, hip: number, len: number, rad: number, color: string, paw: string) {
+  for (const [x, z] of [[-xs, zf], [xs, zf], [-xs, zb], [xs, zb]]) {
+    const leg = pivot([x, hip, z]);
+    r.legs.push(leg);
+    r.body.add(leg);
+    s.cone(leg, [0, 0.06, 0], [0, -len + 0.05, 0.005], rad * 1.15, rad * 0.9, color, { k: 0.07, furLen: 0.55 });
+    s.ell(leg, [0, -len + 0.035, 0.025], [rad * 1.2, rad * 0.75, rad * 1.45], paw, { k: 0.04, furLen: 0.45 });
+  }
+}
+
 export function buildRabbit(): PetRig {
   const r = newRig('rabbit', 0.9, 0.42);
+  const s = new Sculpt();
   const W = '#FFFBF5', B = '#B98058', P = '#F6B5B5';
-  r.body.add(
-    fur(S(), W, [0, 0.32, -0.05], [0.34, 0.31, 0.4]),
-    fur(S(), B, [0.06, 0.45, -0.14], [0.27, 0.2, 0.27]),
-    fur(S(), W, [0, 0.27, 0.16], [0.24, 0.22, 0.2]),
-    fur(S(), W, [0.18, 0.07, -0.06], [0.11, 0.07, 0.2]),
-    fur(S(), W, [-0.18, 0.07, -0.06], [0.11, 0.07, 0.2]),
-  );
+  s.ell(r.body, [0, 0.32, -0.05], [0.34, 0.31, 0.4], W, { k: 0.08 })
+    .ell(r.body, [0, 0.27, 0.16], [0.24, 0.22, 0.2], W, { k: 0.1 })
+    .ell(r.body, [0.18, 0.07, -0.06], [0.11, 0.07, 0.2], W, { k: 0.08, furLen: 0.6 })
+    .ell(r.body, [-0.18, 0.07, -0.06], [0.11, 0.07, 0.2], W, { k: 0.08, furLen: 0.6 })
+    .paint(r.body, [0.08, 0.5, -0.14], [0.26, 0.18, 0.26], B, 0.45);
   for (const side of [-1, 1]) {
-    const paw = pivot([side * 0.11, 0.16, 0.2], fur(S(), W, [0, -0.1, 0.06], [0.07, 0.06, 0.09]));
+    const paw = pivot([side * 0.11, 0.16, 0.2]);
     r.legs.push(paw);
     r.body.add(paw);
+    s.ell(paw, [0, -0.1, 0.06], [0.07, 0.06, 0.09], W, { k: 0.06, furLen: 0.5 });
   }
-  r.tail = pivot([0, 0.32, -0.44], fur(S(), W, [0, 0, 0], 0.1));
+  r.tail = pivot([0, 0.32, -0.44]);
   r.body.add(r.tail);
+  s.ell(r.tail, [0, 0, -0.02], 0.1, W, { k: 0.05, furLen: 1.4 });
 
   const h = pivot([0, 0.52, 0.2]);
-  clears = [[-0.11, 0.17, 0.27, 0.08], [0.11, 0.17, 0.27, 0.08], [0, 0.1, 0.3, 0.07], [0, 0.005, 0.28, 0.06]];
-  h.add(
-    fur(S(), W, [0, 0.13, 0.05], [0.27, 0.25, 0.25]),
-    fur(S(), W, [0.1, 0.05, 0.2], [0.11, 0.09, 0.1]),
-    fur(S(), W, [-0.1, 0.05, 0.2], [0.11, 0.09, 0.1]),
-    blush([0.17, 0.06, 0.22], 0.05),
-    blush([-0.17, 0.06, 0.22], 0.05),
-  );
+  r.head = h;
+  r.body.add(h);
+  s.ell(h, [0, 0.13, 0.05], [0.27, 0.25, 0.25], W, { k: 0.12 })
+    .ell(h, [0.1, 0.05, 0.2], [0.11, 0.09, 0.1], W, { k: 0.06, furLen: 0.5 })
+    .ell(h, [-0.1, 0.05, 0.2], [0.11, 0.09, 0.1], W, { k: 0.06, furLen: 0.5 })
+    .clear(h, [-0.11, 0.17, 0.27], 0.075)
+    .clear(h, [0.11, 0.17, 0.27], 0.075)
+    .clear(h, [0, 0.07, 0.3], [0.07, 0.07, 0.07]);
+  h.add(blush([0.17, 0.06, 0.22], 0.05), blush([-0.17, 0.06, 0.22], 0.05));
   r.nose = pivot([0, 0.1, 0.3], mesh(S(), P, [0, 0, 0], [0.04, 0.03, 0.03]));
   r.mouth = pivot([0, 0.005, 0.275], mesh(S(10), '#7A4E4E', [0, 0, 0], [0.028, 0.03, 0.014]), mesh(geo.box(), '#FFFFFF', [0, 0.014, 0.008], [0.022, 0.014, 0.006]));
   h.add(r.nose, r.mouth);
@@ -119,51 +154,42 @@ export function buildRabbit(): PetRig {
   h.add(eL, eR);
   r.eyes.push(eL, eR);
   for (const side of [-1, 1]) {
-    const outer = side > 0 ? B : W;
-    const ear = pivot([side * 0.09, 0.33, 0], furMesh(geo.capsule(), outer, [0, 0.2, 0], [0.15, 0.3, 0.1], [0, 0, 0], 0.03), mesh(geo.capsule(), P, [0, 0.2, 0.045], [0.085, 0.22, 0.04]));
+    const ear = pivot([side * 0.09, 0.33, 0]);
     ear.userData.rest = [0, 0, -side * 0.15];
     h.add(ear);
     r.ears.push(ear);
+    s.ell(ear, [0, 0.22, 0], [0.075, 0.3, 0.045], side > 0 ? B : W, { k: 0.05, furLen: 0.35 })
+      .paint(ear, [0, 0.22, 0.04], [0.045, 0.24, 0.04], P, 0.35)
+      .clear(ear, [0, 0.22, 0.04], [0.05, 0.25, 0.04]);
   }
-  clears = [];
-  r.head = h;
-  r.body.add(h);
-  return r;
-}
-
-/** Four legs in the order front-left, front-right, back-left, back-right. */
-function addLegs(r: PetRig, xs: number, zf: number, zb: number, hip: number, len: number, rad: number, color: string, paw: string) {
-  for (const [x, z] of [[-xs, zf], [xs, zf], [-xs, zb], [xs, zb]]) {
-    const leg = pivot([x, hip, z], furMesh(geo.cylinder(), color, [0, -len / 2, 0], [rad, len, rad], [0, 0, 0], 0.04, [], -0.46), furMesh(S(), paw, [0, -len + 0.03, 0.02], [rad * 1.15, rad * 0.8, rad * 1.35], [0, 0, 0], 0.04, [], -0.45));
-    r.legs.push(leg);
-    r.body.add(leg);
-  }
+  return finish(r, s, 'fur');
 }
 
 export function buildCat(): PetRig {
   const r = newRig('cat', 0.95, 0.5);
+  const s = new Sculpt();
   const O = '#F2A65A', D = '#D9803A', C = '#FFF1DC', P = '#F48FA0';
-  r.body.add(
-    fur(S(), O, [0, 0.38, 0], [0.22, 0.2, 0.36]),
-    fur(S(), C, [0, 0.33, 0.06], [0.17, 0.15, 0.28]),
-    ...[-0.16, 0, 0.16].map((z) => mesh(S(), D, [0, 0.55, z], [0.17, 0.04, 0.06])),
-  );
-  addLegs(r, 0.11, 0.2, -0.2, 0.28, 0.26, 0.055, O, C);
-  // Long tail that curls up behind
-  r.tail = pivot([0, 0.45, -0.33], mesh(geo.cylinder(), O, [0, 0.17, -0.06], [0.035, 0.38, 0.035], [-0.35, 0, 0]), fur(S(), D, [0, 0.35, -0.13], 0.045));
+  s.ell(r.body, [0, 0.38, 0], [0.22, 0.2, 0.36], O, { k: 0.08 })
+    .paint(r.body, [0, 0.27, 0.1], [0.17, 0.12, 0.32], C, 0.5);
+  for (const z of [-0.16, 0, 0.16]) s.paint(r.body, [0, 0.57, z], [0.24, 0.07, 0.045], D, 0.5);
+  addLegs(r, s, 0.11, 0.2, -0.2, 0.28, 0.26, 0.055, O, C);
+
+  r.tail = pivot([0, 0.45, -0.33]);
   r.body.add(r.tail);
+  s.cone(r.tail, [0, -0.02, 0.03], [0, 0.34, -0.13], 0.045, 0.04, O, { k: 0.05, furLen: 0.8 })
+    .ell(r.tail, [0, 0.36, -0.14], 0.05, D, { k: 0.04, furLen: 1.1 });
 
   const h = pivot([0, 0.6, 0.32]);
-  clears = [[-0.08, 0.11, 0.19, 0.07], [0.08, 0.11, 0.19, 0.07], [0, 0.065, 0.21, 0.06], [0, 0.025, 0.2, 0.06]];
-  h.add(
-    fur(S(), O, [0, 0.08, 0.02], [0.22, 0.19, 0.19]),
-    mesh(S(), D, [0, 0.2, 0.04], [0.1, 0.04, 0.12]),
-    fur(S(), C, [0.07, 0.02, 0.15], [0.09, 0.07, 0.07]),
-    fur(S(), C, [-0.07, 0.02, 0.15], [0.09, 0.07, 0.07]),
-    blush([0.15, 0.04, 0.14], 0.04),
-    blush([-0.15, 0.04, 0.14], 0.04),
-  );
-  // Whiskers
+  r.head = h;
+  r.body.add(h);
+  s.ell(h, [0, 0.08, 0.02], [0.22, 0.19, 0.19], O, { k: 0.1 })
+    .ell(h, [0.07, 0.02, 0.15], [0.09, 0.07, 0.07], C, { k: 0.05, furLen: 0.45 })
+    .ell(h, [-0.07, 0.02, 0.15], [0.09, 0.07, 0.07], C, { k: 0.05, furLen: 0.45 })
+    .paint(h, [0, 0.2, 0.1], [0.1, 0.05, 0.12], D, 0.5)
+    .clear(h, [-0.08, 0.11, 0.19], 0.065)
+    .clear(h, [0.08, 0.11, 0.19], 0.065)
+    .clear(h, [0, 0.05, 0.21], [0.05, 0.05, 0.05]);
+  h.add(blush([0.15, 0.04, 0.14], 0.04), blush([-0.15, 0.04, 0.14], 0.04));
   for (const side of [-1, 1]) for (const tilt of [0.12, -0.08]) h.add(mesh(geo.box(), '#FFFFFF', [side * 0.17, 0.03 + tilt * 0.15, 0.17], [0.13, 0.006, 0.006], [0, 0, side * tilt]));
   r.nose = pivot([0, 0.065, 0.21], mesh(S(10), P, [0, 0, 0], [0.026, 0.018, 0.015]));
   r.mouth = pivot([0, 0.025, 0.2], mesh(S(10), '#7A4E4E', [0, 0, 0], [0.026, 0.024, 0.012]), mesh(S(10), P, [0, -0.008, 0.006], [0.014, 0.01, 0.006]));
@@ -172,98 +198,101 @@ export function buildCat(): PetRig {
   h.add(eL, eR);
   r.eyes.push(eL, eR);
   for (const side of [-1, 1]) {
-    const ear = pivot([side * 0.11, 0.21, 0], mesh(geo.cone(), O, [0, 0.06, 0], [0.07, 0.12, 0.05]), mesh(geo.cone(), P, [0, 0.055, 0.02], [0.04, 0.08, 0.02]));
+    const ear = pivot([side * 0.11, 0.21, 0]);
     ear.userData.rest = [0, 0, -side * 0.25];
     h.add(ear);
     r.ears.push(ear);
+    s.cone(ear, [0, -0.02, 0], [0, 0.17, 0], 0.075, 0.01, O, { k: 0.04, furLen: 0.35 })
+      .paint(ear, [0, 0.05, 0.04], [0.045, 0.09, 0.035], P, 0.4)
+      .clear(ear, [0, 0.05, 0.045], [0.05, 0.1, 0.035]);
   }
-  clears = [];
-  r.head = h;
-  r.body.add(h);
-  return r;
+  return finish(r, s, 'fur');
 }
 
 export function buildDog(): PetRig {
   const r = newRig('dog', 1.0, 0.55);
+  const s = new Sculpt();
   const G = '#E8B96A', C = '#FFF1DC', E = '#A8703E';
-  r.body.add(fur(S(), G, [0, 0.42, 0], [0.25, 0.23, 0.36]), fur(S(), C, [0, 0.4, 0.18], [0.18, 0.17, 0.17]), fur(S(), E, [0.12, 0.52, -0.1], [0.12, 0.08, 0.13]));
-  addLegs(r, 0.13, 0.2, -0.2, 0.3, 0.28, 0.065, G, C);
+  s.ell(r.body, [0, 0.42, 0], [0.25, 0.23, 0.36], G, { k: 0.08 })
+    .paint(r.body, [0, 0.36, 0.26], [0.17, 0.18, 0.15], C, 0.5)
+    .paint(r.body, [0.13, 0.55, -0.1], [0.13, 0.09, 0.15], E, 0.45);
+  addLegs(r, s, 0.13, 0.2, -0.2, 0.3, 0.28, 0.065, G, C);
   // Collar with a little tag
   r.body.add(mesh(geo.torus(), '#F18C7B', [0, 0.6, 0.27], [0.15, 0.15, 0.1], [Math.PI / 2 - 0.4, 0, 0]), mesh(S(10), '#F5CB69', [0, 0.53, 0.39], 0.03));
-  r.tail = pivot([0, 0.52, -0.33], mesh(geo.cylinder(), G, [0, 0.1, -0.03], [0.035, 0.22, 0.035], [-0.4, 0, 0]), fur(S(), C, [0, 0.21, -0.08], 0.045));
+
+  r.tail = pivot([0, 0.52, -0.33]);
   r.body.add(r.tail);
+  s.cone(r.tail, [0, -0.02, 0.03], [0, 0.2, -0.08], 0.045, 0.04, G, { k: 0.05, furLen: 1.1 })
+    .ell(r.tail, [0, 0.22, -0.09], 0.048, C, { k: 0.04, furLen: 1.2 });
 
   const h = pivot([0, 0.68, 0.3]);
-  clears = [[-0.09, 0.14, 0.21, 0.08], [0.09, 0.14, 0.21, 0.08], [0, 0.06, 0.3, 0.08], [0, -0.06, 0.24, 0.1]];
-  h.add(
-    fur(S(), G, [0, 0.1, 0.02], [0.24, 0.22, 0.22]),
-    fur(S(), C, [0, 0.01, 0.18], [0.13, 0.1, 0.12]),
-    fur(S(), C, [0, 0.2, 0.14], [0.06, 0.07, 0.05]),
-    blush([0.16, 0.05, 0.16], 0.045),
-    blush([-0.16, 0.05, 0.16], 0.045),
-  );
+  r.head = h;
+  r.body.add(h);
+  s.ell(h, [0, 0.1, 0.02], [0.24, 0.22, 0.22], G, { k: 0.1 })
+    .ell(h, [0, 0.01, 0.18], [0.13, 0.1, 0.12], C, { k: 0.06, furLen: 0.4 })
+    .paint(h, [0, 0.2, 0.14], [0.06, 0.07, 0.06], C, 0.5)
+    .clear(h, [-0.09, 0.14, 0.21], 0.075)
+    .clear(h, [0.09, 0.14, 0.21], 0.075)
+    .clear(h, [0, 0.06, 0.3], [0.07, 0.06, 0.06])
+    .clear(h, [0, -0.07, 0.24], [0.08, 0.06, 0.1]);
+  h.add(blush([0.16, 0.05, 0.16], 0.045), blush([-0.16, 0.05, 0.16], 0.045));
   r.nose = pivot([0, 0.06, 0.3], mesh(S(), '#3B2A22', [0, 0, 0], [0.045, 0.035, 0.03]), mesh(S(8), '#FFFFFF', [0.015, 0.015, 0.022], 0.009));
-  // Lower jaw with a pink tongue: opening it shows the tongue (panting, eating, barking)
-  r.jaw = pivot([0, -0.03, 0.14], mesh(S(), C, [0, -0.03, 0.06], [0.1, 0.045, 0.09]), mesh(S(10), '#F2677A', [0, -0.055, 0.13], [0.05, 0.018, 0.1], [0.35, 0, 0]));
+  // Lower jaw (part of the mesh, bare) with a pink tongue hanging out
+  r.jaw = pivot([0, -0.03, 0.14], mesh(S(10), '#F2677A', [0, -0.055, 0.13], [0.05, 0.018, 0.1], [0.35, 0, 0]));
+  s.ell(r.jaw, [0, -0.03, 0.06], [0.1, 0.045, 0.09], C, { k: 0.03, fur: 0 });
   h.add(r.nose, r.jaw);
   const eL = eye([-0.09, 0.14, 0.215], 0.05), eR = eye([0.09, 0.14, 0.215], 0.05);
   h.add(eL, eR);
   r.eyes.push(eL, eR);
   for (const side of [-1, 1]) {
     // Floppy ears hang down from the top of the head.
-    const ear = pivot([side * 0.19, 0.22, 0], fur(S(), E, [side * 0.04, -0.11, 0], [0.07, 0.15, 0.1], [0, 0, side * 0.2]));
+    const ear = pivot([side * 0.19, 0.22, 0]);
     h.add(ear);
     r.ears.push(ear);
+    s.ell(ear, [side * 0.04, -0.11, 0], [0.07, 0.15, 0.1], E, { k: 0.025, furLen: 0.9, rot: [0, 0, side * 0.2] });
   }
-  clears = [];
-  r.head = h;
-  r.body.add(h);
-  return r;
+  return finish(r, s, 'fur');
 }
 
 export function buildChick(): PetRig {
-  // Stylised chick: round fluffy body, pale belly, layered wing feathers and a little tail fan.
+  // Stylised chick: one round feathered body with a pale belly, wings, a tail fan and a beak.
   const r = newRig('chick', 1.0, 0.36);
-  const Y = '#FFD23F', Y2 = '#F7B52C', O = '#FF9A3C';
-  r.body.add(feather(S(24), Y, [0, 0.38, 0], [0.34, 0.32, 0.34], [0, 0, 0], 1));
-  r.tail = pivot(
-    [0, 0.42, -0.3],
-    mesh(geo.cone(), Y2, [0, 0, -0.03], [0.07, 0.15, 0.05], [-1.2, 0, 0]),
-    mesh(geo.cone(), Y2, [0.05, 0, -0.025], [0.06, 0.12, 0.05], [-1.2, 0, -0.5]),
-    mesh(geo.cone(), Y2, [-0.05, 0, -0.025], [0.06, 0.12, 0.05], [-1.2, 0, 0.5]),
-  );
+  const s = new Sculpt();
+  const Y = '#FFD23F', Y2 = '#F7B52C', Y3 = '#FFF0A8', O = '#FF9A3C';
+  const F = { fur: 0, feather: 1 };
+  s.ell(r.body, [0, 0.38, 0], [0.34, 0.32, 0.34], Y, { ...F, k: 0.08 }).paint(r.body, [0, 0.3, 0.16], [0.24, 0.22, 0.22], Y3, 0.6);
+  r.tail = pivot([0, 0.42, -0.3]);
   r.body.add(r.tail);
+  for (const x of [-0.05, 0, 0.05]) s.cone(r.tail, [x * 0.6, -0.02, 0.04], [x * 1.6, 0.07, -0.14], 0.05, 0.012, Y2, { ...F, feather: 0.4, k: 0.04 });
   for (const side of [-1, 1]) {
-    const wing = pivot(
-      [side * 0.31, 0.45, 0],
-      feather(S(24), Y2, [side * 0.02, -0.06, 0], [0.07, 0.16, 0.2], [0, 0, 0]),
-    );
+    const wing = pivot([side * 0.31, 0.45, 0]);
     r.wings.push(wing);
     r.body.add(wing);
-    const leg = pivot([side * 0.1, 0.12, 0.02], mesh(geo.cylinder(), O, [0, -0.05, 0], [0.022, 0.12, 0.022]), mesh(S(), O, [0, -0.1, 0.035], [0.065, 0.022, 0.075]));
+    s.ell(wing, [side * 0.02, -0.06, 0], [0.07, 0.16, 0.2], Y2, { ...F, k: 0.04 });
+    const leg = pivot([side * 0.1, 0.12, 0.02]);
     r.legs.push(leg);
     r.body.add(leg);
+    s.cone(leg, [0, 0.02, 0], [0, -0.09, 0], 0.024, 0.022, O, { fur: 0, k: 0.015 }).ell(leg, [0, -0.1, 0.035], [0.065, 0.022, 0.075], O, { fur: 0, k: 0.02 });
   }
   const h = pivot([0, 0.6, 0.04]);
-  h.add(
-    feather(S(24), Y, [0, 0.15, 0.02], 0.26, [0, 0, 0], 0.6),
-    // A cheeky head tuft and soft cheek fluff
-    mesh(geo.cone(), Y, [0, 0.42, 0], [0.04, 0.13, 0.04], [0, 0, 0.1]),
-    mesh(geo.cone(), Y, [0.05, 0.4, -0.02], [0.035, 0.1, 0.035], [0, 0, -0.5]),
-    mesh(geo.cone(), Y, [-0.05, 0.4, -0.02], [0.035, 0.1, 0.035], [0, 0, 0.6]),
-    mesh(geo.cone(), O, [0, 0.14, 0.29], [0.06, 0.09, 0.05], [Math.PI / 2, 0, 0]),
-    blush([0.17, 0.09, 0.19], 0.05),
-    blush([-0.17, 0.09, 0.19], 0.05),
-  );
-  r.jaw = pivot([0, 0.115, 0.25], mesh(geo.cone(), '#E8873A', [0, 0, 0.035], [0.05, 0.07, 0.035], [Math.PI / 2, 0, 0]));
-  h.add(r.jaw);
-  const eL = eye([-0.1, 0.19, 0.23], 0.048), eR = eye([0.1, 0.19, 0.23], 0.048);
-  h.add(eL, eR);
-  r.eyes.push(eL, eR);
-  clears = [];
   r.head = h;
   r.body.add(h);
-  return r;
+  s.ell(h, [0, 0.15, 0.02], 0.26, Y, { ...F, k: 0.1 })
+    .paint(h, [0, 0.06, 0.18], [0.16, 0.1, 0.12], Y3, 0.6)
+    // A cheeky head tuft
+    .cone(h, [0, 0.36, 0], [0.01, 0.5, 0.01], 0.035, 0.006, Y, { ...F, feather: 0, k: 0.03 })
+    .cone(h, [0.03, 0.35, -0.01], [0.08, 0.46, -0.03], 0.03, 0.005, Y, { ...F, feather: 0, k: 0.03 })
+    .cone(h, [-0.03, 0.35, -0.01], [-0.08, 0.46, -0.03], 0.03, 0.005, Y, { ...F, feather: 0, k: 0.03 })
+    // Upper beak
+    .cone(h, [0, 0.145, 0.235], [0, 0.135, 0.34], 0.05, 0.01, O, { fur: 0, k: 0.012 });
+  h.add(blush([0.17, 0.09, 0.19], 0.05), blush([-0.17, 0.09, 0.19], 0.05));
+  r.jaw = pivot([0, 0.115, 0.25]);
+  s.cone(r.jaw, [0, 0, 0], [0, 0, 0.075], 0.035, 0.008, '#E8873A', { fur: 0, k: 0.008 });
+  h.add(r.jaw);
+  const eL = eye([-0.1, 0.19, 0.235], 0.048), eR = eye([0.1, 0.19, 0.235], 0.048);
+  h.add(eL, eR);
+  r.eyes.push(eL, eR);
+  return finish(r, s, 'feather');
 }
 export const PET_BUILDERS: Record<string, () => PetRig> = { rabbit: buildRabbit, cat: buildCat, dog: buildDog, chick: buildChick };
 
