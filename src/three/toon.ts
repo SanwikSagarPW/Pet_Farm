@@ -176,14 +176,15 @@ function shellGeometry(g: THREE.BufferGeometry) {
 
 type Clear = [number, number, number, number];
 
-function furMaterial(color: string, length: number, clear: Clear[]) {
-  const key = `${color}|${length.toFixed(4)}|${clear.map((c) => c.map((v) => v.toFixed(3)).join(',')).join(';')}`;
+function furMaterial(color: string, length: number, clear: Clear[], minY: number) {
+  const key = `minY${minY}|` + `${color}|${length.toFixed(4)}|${clear.map((c) => c.map((v) => v.toFixed(3)).join(',')).join(';')}`;
   let m = furMaterials.get(key);
   if (!m) {
     const mat = new THREE.MeshToonMaterial({ color: vivid(color), gradientMap: toonGradient() });
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = furTime;
       sh.uniforms.uLen = { value: length };
+      sh.uniforms.uMinY = { value: minY };
       sh.uniforms.uClear = { value: Array.from({ length: 4 }, (_, i) => new THREE.Vector4(...(clear[i] ?? [0, 0, 0, 0]))) };
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aLayer;\nvarying vec3 vFurPos;\nvarying float vLayer;\nuniform float uTime;\nuniform float uLen;')
@@ -203,12 +204,14 @@ function furMaterial(color: string, length: number, clear: Clear[]) {
           varying vec3 vFurPos;
           varying float vLayer;
           uniform vec4 uClear[4];
+          uniform float uMinY;
           float furHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }`,
         )
         .replace(
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
           for (int i = 0; i < 4; i++) if (uClear[i].w > 0.0 && distance(vFurPos, uClear[i].xyz) < uClear[i].w) discard;
+          if (vFurPos.y < uMinY) discard; // no fur growing out of the underside (paws, feet)
           vec3 fq = vFurPos * 36.0;
           float fh = furHash(floor(fq));
           // Clumps: neighbouring strands share a length and a tone, like real fur.
@@ -237,12 +240,14 @@ export function furMesh(
   length = 0.075,
   /** Fur-free spheres [x, y, z, radius] in the parent's space (eyes, nose, mouth). */
   clears: Clear[] = [],
+  /** Fur is skipped below this local height (keeps paws and feet clean on the floor). */
+  minY = -10,
 ) {
   const m = mesh(g, color, pos, scale, rot);
   const avg = typeof scale === 'number' ? scale : (scale[0] + scale[1] + scale[2]) / 3;
   const sc = typeof scale === 'number' ? [scale, scale, scale] : scale;
   const local = clears.slice(0, 4).map(([x, y, z, r]): Clear => [(x - pos[0]) / sc[0], (y - pos[1]) / sc[1], (z - pos[2]) / sc[2], r / avg]);
-  const shells = new THREE.Mesh(shellGeometry(g), furMaterial(color, length / avg, local));
+  const shells = new THREE.Mesh(shellGeometry(g), furMaterial(color, length / avg, local, minY));
   shells.frustumCulled = false;
   m.add(shells);
   return m;
@@ -266,7 +271,7 @@ function getFeatherTextures() {
       g.addColorStop(1, '#383838');
       hc.fillStyle = g;
       hc.beginPath();
-      hc.arc(cx, cy, cell * 0.66, 0, Math.PI * 2);
+      hc.ellipse(cx, cy + cell * 0.15, cell * 0.5, cell * 0.85, 0, 0, Math.PI * 2);
       hc.fill();
       hc.strokeStyle = 'rgba(255,255,255,0.5)'; // the central shaft of the feather
       hc.lineWidth = 1.5;
@@ -297,7 +302,7 @@ function getFeatherTextures() {
       nImg.data[i + 1] = (dy / len * 0.5 + 0.5) * 255;
       nImg.data[i + 2] = (1 / len * 0.5 + 0.5) * 255;
       nImg.data[i + 3] = 255;
-      const shade = 185 + 70 * h(x, y); // brighter feather tips, darker gaps between them
+      const shade = 225 + 30 * h(x, y); // brighter feather tips, darker gaps between them
       aImg.data[i] = aImg.data[i + 1] = aImg.data[i + 2] = shade;
       aImg.data[i + 3] = 255;
     }
@@ -319,6 +324,8 @@ function getFeatherTextures() {
 }
 
 const featherMaterials = new Map<string, THREE.Material>();
+/** Real-world size of one feather, so big and small body parts get the same feather size. */
+const FEATHER_CELL = 0.16;
 
 /** Like `mesh()`, but covered in feathers (colour map + normal map). */
 export function featherMesh(
@@ -328,12 +335,22 @@ export function featherMesh(
   scale: [number, number, number] | number = 1,
   rot: [number, number, number] = [0, 0, 0],
 ) {
-  let mat = featherMaterials.get(color);
+  const sc = typeof scale === 'number' ? [scale, scale, scale] : scale;
+  // One texture repeat covers 8 feathers, and one cube-sphere face is about 1.6 radii wide.
+  const repeat = Math.max(0.5, Math.round(((1.6 * Math.max(sc[0], sc[2])) / (FEATHER_CELL * 8)) * 4) / 4);
+  const key = `${color}|${repeat}`;
+  let mat = featherMaterials.get(key);
   if (!mat) {
-    const t = getFeatherTextures();
-    mat = new THREE.MeshToonMaterial({ color: vivid(color), map: t.map, normalMap: t.normal, normalScale: new THREE.Vector2(1.3, 1.3), gradientMap: toonGradient() });
+    const base = getFeatherTextures();
+    const t = { map: base.map.clone(), normal: base.normal.clone() };
+    for (const tex of [t.map, t.normal]) {
+      tex.repeat.set(repeat, repeat);
+      tex.needsUpdate = true;
+      tex.userData.shared = true;
+    }
+    mat = new THREE.MeshToonMaterial({ color: vivid(color), map: t.map, normalMap: t.normal, normalScale: new THREE.Vector2(0.4, 0.4), gradientMap: toonGradient() });
     mat.userData.shared = true;
-    featherMaterials.set(color, mat);
+    featherMaterials.set(key, mat);
   }
   const m = new THREE.Mesh(g, mat);
   m.position.set(...pos);

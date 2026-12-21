@@ -134,7 +134,7 @@ export function buildRabbit(): PetRig {
 /** Four legs in the order front-left, front-right, back-left, back-right. */
 function addLegs(r: PetRig, xs: number, zf: number, zb: number, hip: number, len: number, rad: number, color: string, paw: string) {
   for (const [x, z] of [[-xs, zf], [xs, zf], [-xs, zb], [xs, zb]]) {
-    const leg = pivot([x, hip, z], furMesh(geo.cylinder(), color, [0, -len / 2, 0], [rad, len, rad], [0, 0, 0], 0.02), furMesh(S(), paw, [0, -len + 0.03, 0.02], [rad * 1.15, rad * 0.8, rad * 1.35], [0, 0, 0], 0.015));
+    const leg = pivot([x, hip, z], furMesh(geo.cylinder(), color, [0, -len / 2, 0], [rad, len, rad], [0, 0, 0], 0.04, [], -0.46), furMesh(S(), paw, [0, -len + 0.03, 0.02], [rad * 1.15, rad * 0.8, rad * 1.35], [0, 0, 0], 0.04, [], -0.45));
     r.legs.push(leg);
     r.body.add(leg);
   }
@@ -194,7 +194,7 @@ export function buildDog(): PetRig {
   r.body.add(r.tail);
 
   const h = pivot([0, 0.68, 0.3]);
-  clears = [[-0.09, 0.14, 0.21, 0.08], [0.09, 0.14, 0.21, 0.08], [0, 0.06, 0.3, 0.08], [0, -0.02, 0.2, 0.08]];
+  clears = [[-0.09, 0.14, 0.21, 0.08], [0.09, 0.14, 0.21, 0.08], [0, 0.06, 0.3, 0.08], [0, -0.06, 0.24, 0.1]];
   h.add(
     fur(S(), G, [0, 0.1, 0.02], [0.24, 0.22, 0.22]),
     fur(S(), C, [0, 0.01, 0.18], [0.13, 0.1, 0.12]),
@@ -222,32 +222,54 @@ export function buildDog(): PetRig {
 }
 
 export function buildChick(): PetRig {
+  // Stylised chick: round fluffy body, pale belly, layered wing feathers and a little tail fan.
   const r = newRig('chick', 1.0, 0.36);
-  const Y = '#FFD84D', Y2 = '#F7C531', O = '#F59E42';
-  r.body.add(feather(S(), Y, [0, 0.38, 0], [0.33, 0.31, 0.33]));
-  r.tail = pivot([0, 0.42, -0.3], mesh(geo.cone(), Y2, [0, 0, -0.03], [0.08, 0.14, 0.08], [-1.2, 0, 0]));
+  const Y = '#FFD23F', Y2 = '#F7B52C', Y3 = '#FFE97A', O = '#FF9A3C';
+  r.body.add(feather(S(), Y, [0, 0.38, 0], [0.34, 0.32, 0.34]), mesh(S(), Y3, [0, 0.31, 0.12], [0.24, 0.22, 0.2]));
+  // Rows of soft feather tufts on the chest, a stylised touch that catches the light.
+  [[0.2, 4], [0.29, 5], [0.38, 4]].forEach(([y, n], row) => {
+    for (let i = 0; i < n; i++) {
+      const x = (i - (n - 1) / 2) * 0.1;
+      const z = 0.34 * Math.sqrt(Math.max(0.05, 1 - (x / 0.34) ** 2 - ((y - 0.38) / 0.32) ** 2)) + 0.005;
+      r.body.add(mesh(S(), row % 2 ? Y : Y3, [x, y, z], [0.05, 0.034, 0.03], [0.5 - row * 0.2, 0, 0]));
+    }
+  });
+  r.tail = pivot(
+    [0, 0.42, -0.3],
+    mesh(geo.cone(), Y2, [0, 0, -0.03], [0.07, 0.15, 0.05], [-1.2, 0, 0]),
+    mesh(geo.cone(), Y2, [0.05, 0, -0.025], [0.06, 0.12, 0.05], [-1.2, 0, -0.5]),
+    mesh(geo.cone(), Y2, [-0.05, 0, -0.025], [0.06, 0.12, 0.05], [-1.2, 0, 0.5]),
+  );
   r.body.add(r.tail);
   for (const side of [-1, 1]) {
-    const wing = pivot([side * 0.3, 0.43, 0], feather(S(), Y2, [side * 0.02, -0.06, 0], [0.06, 0.15, 0.19]));
+    const wing = pivot(
+      [side * 0.31, 0.45, 0],
+      feather(S(), Y2, [side * 0.02, -0.06, 0], [0.06, 0.15, 0.19]),
+      // Layered feather tips along the wing edge
+      ...[0.1, 0, -0.1].map((z, i) => mesh(S(), '#E9A21C', [side * 0.045, -0.15 - i * 0.012, z], [0.035, 0.07, 0.06])),
+    );
     r.wings.push(wing);
     r.body.add(wing);
-    const leg = pivot([side * 0.1, 0.12, 0.02], mesh(geo.cylinder(), O, [0, -0.05, 0], [0.022, 0.12, 0.022]), mesh(S(), O, [0, -0.1, 0.035], [0.06, 0.02, 0.07]));
+    const leg = pivot([side * 0.1, 0.12, 0.02], mesh(geo.cylinder(), O, [0, -0.05, 0], [0.022, 0.12, 0.022]), mesh(S(), O, [0, -0.1, 0.035], [0.065, 0.022, 0.075]));
     r.legs.push(leg);
     r.body.add(leg);
   }
   const h = pivot([0, 0.6, 0.04]);
   h.add(
-    feather(S(), Y, [0, 0.15, 0.02], 0.25),
-    mesh(geo.cone(), Y, [0, 0.41, 0], [0.04, 0.12, 0.04], [0, 0, 0.1]),
-    mesh(geo.cone(), Y, [0.05, 0.39, -0.02], [0.035, 0.1, 0.035], [0, 0, -0.5]),
-    mesh(geo.cone(), Y, [-0.05, 0.39, -0.02], [0.035, 0.1, 0.035], [0, 0, 0.6]),
-    mesh(geo.cone(), O, [0, 0.14, 0.29], [0.055, 0.09, 0.045], [Math.PI / 2, 0, 0]),
-    blush([0.16, 0.09, 0.18], 0.045),
-    blush([-0.16, 0.09, 0.18], 0.045),
+    feather(S(), Y, [0, 0.15, 0.02], 0.26),
+    // A cheeky head tuft and soft cheek fluff
+    mesh(geo.cone(), Y, [0, 0.42, 0], [0.04, 0.13, 0.04], [0, 0, 0.1]),
+    mesh(geo.cone(), Y, [0.05, 0.4, -0.02], [0.035, 0.1, 0.035], [0, 0, -0.5]),
+    mesh(geo.cone(), Y, [-0.05, 0.4, -0.02], [0.035, 0.1, 0.035], [0, 0, 0.6]),
+    mesh(S(), Y3, [0.17, 0.08, 0.1], [0.07, 0.06, 0.06]),
+    mesh(S(), Y3, [-0.17, 0.08, 0.1], [0.07, 0.06, 0.06]),
+    mesh(geo.cone(), O, [0, 0.14, 0.29], [0.06, 0.09, 0.05], [Math.PI / 2, 0, 0]),
+    blush([0.17, 0.09, 0.19], 0.05),
+    blush([-0.17, 0.09, 0.19], 0.05),
   );
-  r.jaw = pivot([0, 0.115, 0.25], mesh(geo.cone(), '#E8873A', [0, 0, 0.035], [0.045, 0.07, 0.03], [Math.PI / 2, 0, 0]));
+  r.jaw = pivot([0, 0.115, 0.25], mesh(geo.cone(), '#E8873A', [0, 0, 0.035], [0.05, 0.07, 0.035], [Math.PI / 2, 0, 0]));
   h.add(r.jaw);
-  const eL = eye([-0.1, 0.19, 0.22], 0.04), eR = eye([0.1, 0.19, 0.22], 0.04);
+  const eL = eye([-0.1, 0.19, 0.23], 0.048), eR = eye([0.1, 0.19, 0.23], 0.048);
   h.add(eL, eR);
   r.eyes.push(eL, eR);
   clears = [];
@@ -255,7 +277,6 @@ export function buildChick(): PetRig {
   r.body.add(h);
   return r;
 }
-
 export const PET_BUILDERS: Record<string, () => PetRig> = { rabbit: buildRabbit, cat: buildCat, dog: buildDog, chick: buildChick };
 
 // ---------------------------------------------------------------------------------------
