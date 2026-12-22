@@ -147,6 +147,14 @@ Each pet has its own themed world in `src/three/environments` (meadow, living ro
 
 A service worker (`public/sw.js`) caches the game after the first visit. Heavy files (music) are skipped on data-saver / 2G connections, and three.js, React and the app code are split into separate cached chunks.
 
-## People and the pet
+## People, hands and the pet
 
-In camera-based AR modes a small on-device model (MediaPipe selfie segmenter, Apache-2.0; its runtime loads from a CDN) cuts people out of the camera picture and draws them in front of the pet world, so the world only shows on the floor. On WebXR phones the game asks for depth sensing so real people and objects hide the pet. This is skipped on data-saver, 2G and low-end devices. Nothing is recorded or sent anywhere.
+All vision runs on the device, in a Web Worker (`src/ar/vision.worker.ts`), using MediaPipe (Apache-2.0): a selfie segmenter and a hand landmarker (21 points per hand). Models are in `public/models`; the WASM runtime loads from a CDN. Nothing is recorded or sent anywhere. Skipped on data-saver, 2G and low-end devices, where touch still works.
+
+- **Occlusion:** the person mask is smoothed over time, combined with an exact hand shape drawn from the hand landmarks, and applied inside the 3D render (`src/three/Occluder.tsx`). The real full-resolution camera image of people and hands shows through in front of the pet world, with soft edges.
+- **Play with real hands** (`src/ar/handInput.ts`): pinch your thumb and index finger to press. Pinch a food in the basket, move it to the bowl and let go to feed. Pinch-tap props, buttons and quiz answers. Wave an open hand over the pet to pet it. An on-screen ring follows your fingertips.
+- **WebXR phones:** the game asks for `camera-access` so hands and people work in full AR too; if the phone doesn't grant it, touch is used.
+
+## Floor detection
+
+In WebXR, 9 hit-test rays fan out around the screen centre. Floor points that disagree with the median height are rejected, the floor height is smoothed over time, and a spot only counts as found once several rays agree for a few frames. The scan dots are shown around the reticle. After placing, the pet stays on an anchor, or the floor height keeps refining if anchors aren't supported.

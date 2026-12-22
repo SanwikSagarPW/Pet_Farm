@@ -1,6 +1,7 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
+import type { HandHoverDetail } from '../ar/handInput';
 import { audio } from '../audio/AudioEngine';
 import { getFood } from '../game/content';
 import { isInBowl } from '../game/FeedingSystem';
@@ -322,6 +323,32 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surface, dropR, bowl, pet, env]);
+
+  // ----- Real-hand petting: waving an open hand over the pet makes it giggle -----
+  useEffect(() => {
+    let cooldownUntil = 0;
+    let strokes = 0;
+    const onHand = (e: Event) => {
+      const { x, y, speed } = (e as CustomEvent<HandHoverDetail>).detail;
+      if (!pet || speed < 180) return;
+      const now = performance.now();
+      setRay(x, y);
+      if (ray.intersectObject(petHolder.current, true).length === 0) {
+        strokes = Math.max(0, strokes - 1);
+        return;
+      }
+      // A few frames of stroking in a row, not a single pass, counts as petting.
+      if (++strokes < 4 || now < cooldownUntil || st.current.act !== 'idle') return;
+      strokes = 0;
+      cooldownUntil = now + 2200;
+      setAct('tickle');
+      audio.play('giggle');
+      audio.petSound(animal.sound);
+    };
+    window.addEventListener('ar-hand', onHand);
+    return () => window.removeEventListener('ar-hand', onHand);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pet, animal]);
 
   // ----- Per-frame director -----
   useFrame((_, rawDt) => {

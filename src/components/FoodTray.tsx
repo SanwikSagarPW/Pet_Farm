@@ -1,4 +1,5 @@
 import { memo, useRef } from 'react';
+import { HAND_POINTER_ID } from '../ar/handInput';
 import { audio } from '../audio/AudioEngine';
 import { foods, getRule } from '../game/content';
 import { classInfo } from '../game/content';
@@ -27,7 +28,9 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
         const s = start.current;
         if (!s || dragged.current) return;
         const dx = e.clientX - s.x, dy = e.clientY - s.y;
-        if (-dy > 14 && -dy > Math.abs(dx)) {
+        // A finger must swipe up (sideways scrolls the basket); a pinching hand can't scroll, so any move off the basket that isn't downwards picks the food up.
+        const hand = e.pointerId === HAND_POINTER_ID;
+        if (hand ? Math.hypot(dx, dy) > 18 && dy < 10 : -dy > 14 && -dy > Math.abs(dx)) {
           dragged.current = true;
           dragBus.start(id, e.clientX, e.clientY, e.pointerId);
         }

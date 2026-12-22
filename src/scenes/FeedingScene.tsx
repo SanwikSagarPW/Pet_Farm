@@ -5,12 +5,14 @@ import { useAR } from '../ar/arStore';
 import { cameraErrorMessage, startCamera, stopCamera } from '../ar/camera';
 import { detectAR, MODE_INFO, type ARMode, type ARSupport } from '../ar/capabilities';
 import { requestOrientationPermission, startOrientation, waitForOrientation, type OrientationTracker } from '../ar/orientation';
-import { personCutoutAllowed, startPersonCutout } from '../ar/personMask';
+import { startHandInput } from '../ar/handInput';
+import { vision, visionAllowed } from '../ar/vision';
 import { startWebXR, type XRHandles } from '../ar/webxr';
 import { audio } from '../audio/AudioEngine';
 import { Button, IconButton } from '../components/Button';
 import { FeedbackPanel } from '../components/FeedbackPanel';
 import { FoodTray } from '../components/FoodTray';
+import { HandCursor } from '../components/HandCursor';
 import { Icon } from '../components/Icons';
 import { ErrorBoundary } from '../components/LoadingScreen';
 import { QuizCard } from '../components/QuizCard';
@@ -20,6 +22,7 @@ import type { Animal } from '../game/types';
 import { CameraRig, SurfaceRig, WebXRRig } from '../three/ARRigs';
 import { Lights } from '../three/Environment';
 import { FeedingWorld } from '../three/FeedingWorld';
+import { Occluder } from '../three/Occluder';
 import { setViewsHost } from '../three/liveViews';
 import { setModelRenderer } from '../three/models';
 import { useContextRecovery } from '../three/useContextRecovery';
@@ -65,8 +68,8 @@ export function FeedingScene() {
   const ar = useAR();
   const surface = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const cutout = useRef<HTMLCanvasElement>(null);
-  const stopCutout = useRef<(() => void) | null>(null);
+  const stopHands = useRef<(() => void) | null>(null);
+  const [handsOn, setHandsOn] = useState(false);
   const gl = useRef<THREE.WebGLRenderer | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const orientation = useRef<OrientationTracker | null>(null);
@@ -88,8 +91,10 @@ export function FeedingScene() {
     useAR.getState().reset();
     orientation.current?.stop();
     orientation.current = null;
-    stopCutout.current?.();
-    stopCutout.current = null;
+    stopHands.current?.();
+    stopHands.current = null;
+    vision.stop();
+    setHandsOn(false);
     setXr((h) => {
       void h?.end();
       return null;
@@ -110,12 +115,14 @@ export function FeedingScene() {
   const tryMode = async (mode: ARMode, motionAllowed: Promise<boolean> | null): Promise<string | null> => {
     await stopAR();
     useAR.getState().set({ mode, status: 'starting', message: mode === 'webxr' ? 'Starting AR…' : 'Opening the camera…', placed: mode === 'camera' });
+    let xrHandle: XRHandles | null = null;
     try {
       if (mode === 'webxr') {
         // The canvas is created a moment after the scene mounts.
         for (let i = 0; i < 20 && (!gl.current || !surface.current); i++) await new Promise((r) => setTimeout(r, 100));
         if (!gl.current || !surface.current) throw new Error('renderer not ready');
         const h = await startWebXR(gl.current, surface.current);
+        xrHandle = h;
         h.session.addEventListener('end', () => void stopAR(), { once: true });
         setXr(h);
       } else {
@@ -133,11 +140,17 @@ export function FeedingScene() {
         }
       }
       useAR.getState().set({ status: 'running', message: '' });
-      // People in the room stay in front of the pet (camera-based modes; WebXR uses depth sensing instead).
-      if (mode !== 'webxr' && cutout.current && personCutoutAllowed()) {
-        startPersonCutout(video.current!, cutout.current)
-          .then((stop) => (useAR.getState().mode ? (stopCutout.current = stop) : stop()))
-          .catch((e) => console.warn('Person cut-out unavailable', e));
+      // Real hands play with the pet, and people stay in front of it (on-device vision).
+      const canSee = mode === 'webxr' ? !!xrHandle?.cameraAccess : true;
+      if (canSee && visionAllowed()) {
+        (mode === 'webxr' ? vision.startXR() : vision.startVideo(video.current!))
+          .then(() => {
+            if (!useAR.getState().mode) return vision.stop();
+            stopHands.current?.();
+            stopHands.current = startHandInput();
+            setHandsOn(true);
+          })
+          .catch((e) => console.warn('Hand tracking unavailable', e));
       }
       return null;
     } catch (e) {
@@ -195,7 +208,14 @@ export function FeedingScene() {
   if (ar.status === 'starting') hint = ar.message || 'Starting…';
   else if (ar.mode === 'webxr' && !ar.placed) hint = ar.surfaceFound ? 'Found it! Tap “Put pet here”.' : 'Move your phone slowly to find the floor.';
   else if (ar.mode === 'surface' && !ar.placed) hint = ar.surfaceFound ? 'Found a spot! Tap “Put pet here”.' : 'Point your phone down at the floor or a table.';
-  else if (phase === 'feeding' && !round.eaten) hint = food ? `Drag the ${food.name.toLowerCase()} into the bowl!` : 'Pick a food from the basket!';
+  else if (phase === 'feeding' && !round.eaten)
+    hint = handsOn
+      ? food
+        ? `Pinch the ${food.name.toLowerCase()} with your fingers and move it to the bowl!`
+        : 'Pinch a food in the basket with your fingers!'
+      : food
+        ? `Drag the ${food.name.toLowerCase()} into the bowl!`
+        : 'Pick a food from the basket!';
 
   return (
     <div className={`screen-in relative h-full overflow-hidden ${videoOn ? 'bg-black' : inAR ? '' : 'sky-bg'}`}>
@@ -221,6 +241,7 @@ export function FeedingScene() {
           onCreated={onCanvasCreated}
         >
           <Lights />
+          <Occluder />
           <SceneContent
             key={`${ar.mode ?? 'none'}-${xr ? 'x' : ''}`}
             animal={animal}
@@ -234,8 +255,6 @@ export function FeedingScene() {
           />
         </Canvas>
       </ErrorBoundary>
-
-      <canvas ref={cutout} className={`pointer-events-none absolute inset-0 size-full object-cover ${videoOn ? '' : 'hidden'}`} />
 
       {/* Touch layer + all UI. Also the WebXR DOM-overlay root, so the same UI shows in AR. */}
       <div ref={surface} className="absolute inset-0 flex flex-col" style={{ touchAction: 'none' }}>
@@ -376,8 +395,9 @@ export function FeedingScene() {
             }}
           />
         )}
+        {/* Inside the overlay root so it also shows during WebXR. */}
+        {handsOn && <HandCursor />}
       </div>
-
     </div>
   );
 }
