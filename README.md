@@ -149,9 +149,12 @@ A service worker (`public/sw.js`) caches the game after the first visit. Heavy f
 
 ## People, hands and the pet
 
-All vision runs on the device, in a Web Worker (`src/ar/vision.worker.ts`), using MediaPipe (Apache-2.0): a selfie segmenter and a hand landmarker (21 points per hand). Models are in `public/models`; the WASM runtime loads from a CDN. Nothing is recorded or sent anywhere. Skipped on data-saver, 2G and low-end devices, where touch still works.
+All vision runs on the device using MediaPipe (Apache-2.0): a selfie segmenter and a hand landmarker (21 points per hand). Nothing is recorded or sent anywhere.
 
-- **Occlusion:** the person mask is smoothed over time, combined with an exact hand shape drawn from the hand landmarks, and applied inside the 3D render (`src/three/Occluder.tsx`). The real full-resolution camera image of people and hands shows through in front of the pet world, with soft edges.
+- **Works everywhere:** the models (`public/models`) and the WASM runtime (copied from `node_modules` into `mediapipe/` at build time) come from the game's own site, with the CDN as a backup. The service worker keeps them, so hands work offline and behind CDN blocks. On good connections they are stored in the background after the first visit. On slow ones they load when AR starts ("Getting hand magic ready…", touch works meanwhile), and loading retries when the connection comes back.
+- **Every device:** the models run in a Web Worker (`vision.worker.ts`). On browsers without module workers the same code (`visionCore.ts`) runs on the main thread at a gentler rate. Devices get a tier (`visionProfile()`): frame size 256–384 px, frame rate and how often the person mask updates. Pacing then adapts to the measured cost, and the weakest devices skip the person mask but keep hands. GPU is used when possible, with CPU fallback per model.
+
+- **Occlusion and edges:** the person mask is smoothed over time (and follows fast moves without trails), then combined with an exact hand shape drawn from the hand landmarks. It is applied inside the 3D render (`src/three/Occluder.tsx`) with joint bilateral upsampling guided by the full-resolution camera picture, so the cut-out snaps to the real outline of hair, shoulders and fingers. Pixels away from any edge skip the filter.
 - **Play with real hands** (`src/ar/handInput.ts`): pinch your thumb and index finger to press. Pinch a food in the basket, move it to the bowl and let go to feed. Pinch-tap props, buttons and quiz answers. Wave an open hand over the pet to pet it. An on-screen ring follows your fingertips.
 - **Hand tricks** (`src/ar/gestures.ts` recognises the hand shape, `handInput.ts` the motion):
   - Hold a flat open hand still: the pet hops onto your palm and rides along. Close your hand or take it away and it hops back down.

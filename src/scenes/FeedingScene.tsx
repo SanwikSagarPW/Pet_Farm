@@ -71,6 +71,7 @@ export function FeedingScene() {
   const video = useRef<HTMLVideoElement>(null);
   const stopHands = useRef<(() => void) | null>(null);
   const [handsOn, setHandsOn] = useState(false);
+  const [handsLoading, setHandsLoading] = useState(false);
   const gl = useRef<THREE.WebGLRenderer | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const orientation = useRef<OrientationTracker | null>(null);
@@ -144,14 +145,23 @@ export function FeedingScene() {
       // Real hands play with the pet, and people stay in front of it (on-device vision).
       const canSee = mode === 'webxr' ? !!xrHandle?.cameraAccess : true;
       if (canSee && visionAllowed()) {
-        (mode === 'webxr' ? vision.startXR() : vision.startVideo(video.current!))
-          .then(() => {
-            if (!useAR.getState().mode) return vision.stop();
-            stopHands.current?.();
-            stopHands.current = startHandInput();
-            setHandsOn(true);
-          })
-          .catch((e) => console.warn('Hand tracking unavailable', e));
+        const startVision = () => {
+          setHandsLoading(true);
+          (mode === 'webxr' ? vision.startXR() : vision.startVideo(video.current!))
+            .then(() => {
+              if (!useAR.getState().mode) return vision.stop();
+              stopHands.current?.();
+              stopHands.current = startHandInput();
+              setHandsOn(true);
+            })
+            .catch((e) => {
+              console.warn('Hand tracking unavailable', e);
+              // Offline or a dropped connection: try again as soon as the network is back.
+              if (!navigator.onLine) window.addEventListener('online', () => useAR.getState().mode && startVision(), { once: true });
+            })
+            .finally(() => setHandsLoading(false));
+        };
+        startVision();
       }
       return null;
     } catch (e) {
@@ -299,6 +309,9 @@ export function FeedingScene() {
           </div>
         )}
         {handsOn && inAR && ar.status === 'running' && !needsPlacing && !showFeedback && !showQuiz && <HandTips pet={animal.name} />}
+        {handsLoading && !handsOn && inAR && ar.status === 'running' && (
+          <p className="pop-in pointer-events-none mx-auto mt-2 rounded-full bg-white/80 px-4 py-1 text-sm font-bold shadow-soft backdrop-blur">Getting hand magic ready… touch works too!</p>
+        )}
 
         <div className="flex-1" />
 

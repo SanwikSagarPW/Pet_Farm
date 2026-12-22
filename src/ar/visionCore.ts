@@ -1,0 +1,121 @@
+/**
+ * The actual computer vision (hand landmarks + person segmentation). Runs inside the vision
+ * Web Worker, or on the main thread on browsers that can't run module workers.
+ */
+import { FilesetResolver, HandLandmarker, ImageSegmenter } from '@mediapipe/tasks-vision';
+
+export interface VisionInit {
+  /** WASM runtime folders to try in order (own site first, CDN as a backup). */
+  wasm: string[];
+  segModel: string;
+  handModel: string;
+  /** Load the person segmenter too (skipped on the weakest devices). */
+  segment: boolean;
+}
+
+export interface VisionResult {
+  w: number;
+  h: number;
+  hands: number[][][];
+  /** Person alpha 0..255 (soft edges, refined later against the camera image), or null if not updated. */
+  mask: Uint8Array | null;
+  mw: number;
+  mh: number;
+  timings: { hands: number; seg: number };
+}
+
+export function createVisionCore() {
+  let seg: ImageSegmenter | null = null;
+  let hl: HandLandmarker | null = null;
+  let ts = 0;
+  let personIsZero: boolean | null = null;
+  let smooth: Float32Array | null = null;
+  let mw = 0, mh = 0;
+  let delegates = '';
+  const nextTs = () => (ts = Math.max(ts + 1, performance.now()));
+
+  async function init(m: VisionInit) {
+    let lastErr: unknown = null;
+    for (const wasm of m.wasm) {
+      try {
+        const fileset = await FilesetResolver.forVisionTasks(wasm);
+        const makeHands = (delegate: 'GPU' | 'CPU') =>
+          HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.handModel, delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+        const makeSeg = (delegate: 'GPU' | 'CPU') =>
+          ImageSegmenter.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.segModel, delegate }, runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: true });
+        // GPU where possible; each model falls back to the CPU on its own.
+        hl = await makeHands('GPU').then((x) => ((delegates = 'hands:GPU'), x)).catch(() => makeHands('CPU').then((x) => ((delegates = 'hands:CPU'), x)));
+        if (m.segment)
+          seg = await makeSeg('GPU')
+            .then((x) => ((delegates += ' seg:GPU'), x))
+            .catch(() => makeSeg('CPU').then((x) => ((delegates += ' seg:CPU'), x)))
+            .catch(() => null);
+        return;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr ?? new Error('Vision runtime unavailable');
+  }
+
+  function segment(image: ImageBitmap | ImageData): Uint8Array | null {
+    const res = seg!.segmentForVideo(image, nextTs());
+    const conf = res.confidenceMasks?.[0];
+    const cat = res.categoryMask;
+    if (!conf) {
+      cat?.close();
+      return null;
+    }
+    const c = conf.getAsFloat32Array();
+    // Work out once which way round the model's confidence is (person or background).
+    if (personIsZero === null && cat) {
+      const k = cat.getAsUint8Array();
+      let sum = 0, n = 0;
+      for (let i = 0; i < k.length; i += 7)
+        if (k[i] === 0) {
+          sum += c[i];
+          n++;
+        }
+      if (n > 200) personIsZero = sum / n > 0.5;
+    }
+    const invert = personIsZero === false;
+    if (!smooth || smooth.length !== c.length) {
+      smooth = new Float32Array(c.length);
+      mw = conf.width;
+      mh = conf.height;
+    }
+    const out = new Uint8Array(c.length);
+    for (let i = 0; i < c.length; i++) {
+      const p = invert ? 1 - c[i] : c[i];
+      // Temporal smoothing that follows big changes at once (no ghost trails when people move)
+      // but calms the small frame-to-frame flicker along the edges.
+      const d = Math.abs(p - smooth[i]);
+      const k = d > 0.35 ? 1 : 0.35 + d * 1.6;
+      const v = (smooth[i] += (p - smooth[i]) * k);
+      // Keep a soft ramp: the render pass snaps it to the real edges in the camera picture.
+      const a = Math.min(1, Math.max(0, (v - 0.2) / 0.6));
+      out[i] = a * 255;
+    }
+    conf.close();
+    cat?.close();
+    return out;
+  }
+
+  /** Runs the models on one frame. `withSeg` = also update the person mask this frame. */
+  function process(image: ImageBitmap | ImageData, withSeg: boolean): VisionResult {
+    const w = image.width, h = image.height;
+    const h0 = performance.now();
+    const hands = hl ? hl.detectForVideo(image, nextTs()).landmarks.slice(0, 2).map((lm) => lm.map((p) => [p.x, p.y])) : [];
+    const tHands = performance.now() - h0;
+    let tSeg = 0;
+    let mask: Uint8Array | null = null;
+    if (withSeg && seg) {
+      const s0 = performance.now();
+      mask = segment(image);
+      tSeg = performance.now() - s0;
+    }
+    return { w, h, hands, mask, mw, mh, timings: { hands: tHands, seg: tSeg } };
+  }
+
+  return { init, process, hasSeg: () => !!seg, delegates: () => delegates };
+}

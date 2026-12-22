@@ -640,7 +640,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     if (pointing) {
       const depth = root.current.getWorldPosition(hv.a).sub(cam.getWorldPosition(hv.c)).length() * 0.9;
       const tip = screenToWorld(hs.tip.x, hs.tip.y, depth, hv.b);
-      env.react?.point(root.current.worldToLocal(tip.clone()));
+      env.react?.point(root.current.worldToLocal(tip));
     } else env.react?.point(null);
 
     let mood = ACT_MOOD[s.act];

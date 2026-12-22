@@ -1,4 +1,6 @@
-import { defineConfig } from 'vite';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import basicSsl from '@vitejs/plugin-basic-ssl';
@@ -9,6 +11,29 @@ import { browserslistToTargets } from 'lightningcss';
  * Supported browsers: every browser with WebGL 2 (needed by three.js).
  * JS is transpiled and CSS is lowered/prefixed for these targets.
  */
+/**
+ * Serves MediaPipe's vision WASM runtime from our own site (dev) and copies it into the build,
+ * so hand tracking works offline, behind firewalls that block CDNs, and from the service-worker cache.
+ */
+function mediapipeRuntime(): Plugin {
+  const dir = resolve(__dirname, 'node_modules/@mediapipe/tasks-vision/wasm');
+  const files = ['vision_wasm_internal.js', 'vision_wasm_internal.wasm'];
+  return {
+    name: 'mediapipe-runtime',
+    configureServer(server) {
+      server.middlewares.use('/mediapipe/', (req, res, next) => {
+        const f = files.find((n) => req.url?.startsWith('/' + n));
+        if (!f) return next();
+        res.setHeader('Content-Type', f.endsWith('.wasm') ? 'application/wasm' : 'text/javascript');
+        res.end(readFileSync(resolve(dir, f)));
+      });
+    },
+    generateBundle() {
+      for (const f of files) this.emitFile({ type: 'asset', fileName: `mediapipe/${f}`, source: readFileSync(resolve(dir, f)) });
+    },
+  };
+}
+
 const BROWSERS = ['chrome >= 87', 'edge >= 88', 'firefox >= 78', 'safari >= 15', 'ios_saf >= 15', 'samsung >= 14', 'opera >= 73'];
 
 // HTTPS is required by phones for camera, motion sensors + WebXR. Use `npm run dev -- --host`
@@ -17,7 +42,7 @@ export default defineConfig(({ mode, command }) => ({
   // Relative base so the built site works from any sub-folder, e.g. GitHub Pages
   // (https://<user>.github.io/<repo>/), without hard-coding the repository name.
   base: command === 'build' ? './' : '/',
-  plugins: [react(), tailwindcss(), ...(mode === 'test' ? [] : [basicSsl()])],
+  plugins: [react(), tailwindcss(), mediapipeRuntime(), ...(mode === 'test' ? [] : [basicSsl()])],
   css: {
     transformer: 'lightningcss',
     lightningcss: { targets: browserslistToTargets(browserslist(BROWSERS)) },

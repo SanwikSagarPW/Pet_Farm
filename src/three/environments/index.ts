@@ -154,6 +154,7 @@ function addAmbience(env: Environment, radius: number, home: string) {
   bug.traverse((o) => (o.raycast = () => undefined));
   env.group.add(bug);
   const target = new THREE.Vector3();
+  const before = new THREE.Vector3();
   const wander = new THREE.Vector3(radius * 0.5, 0.5, 0);
   let pointAt: THREE.Vector3 | null = null;
   let landed = 0;
@@ -167,12 +168,12 @@ function addAmbience(env: Environment, radius: number, home: string) {
       wander.set(Math.cos(t * 0.35) * radius * 0.6, 0.45 + Math.sin(t * 0.9) * 0.15, Math.sin(t * 0.5) * radius * 0.5 - radius * 0.1);
       target.copy(wander);
     }
-    const before = bug.position.clone();
+    before.copy(bug.position);
     bug.position.lerp(target, 1 - Math.exp(-dt * (pointAt ? 3.5 : 1.6)));
     const dist = bug.position.distanceTo(target);
     // "Lands" on the finger: wings fold slowly once it arrives.
     landed = pointAt && dist < 0.04 ? Math.min(1, landed + dt * 2) : Math.max(0, landed - dt * 4);
-    const vel = bug.position.clone().sub(before);
+    const vel = before.subVectors(bug.position, before);
     if (vel.lengthSq() > 1e-8) bug.rotation.y = THREE.MathUtils.lerp(bug.rotation.y, Math.atan2(vel.x, vel.z), 0.15);
     bug.position.y += Math.sin(t * 7) * 0.006 * (1 - landed);
     const flap = landed > 0.5 ? 0.9 + Math.sin(t * 3) * 0.3 : Math.sin(t * (38 + wind * 20)) * 0.9;

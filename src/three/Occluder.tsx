@@ -12,38 +12,77 @@ export const occlusionHole = { on: false, x: 0.5, y: 0.5, rx: 0.1, ry: 0.1 };
 /**
  * Lets real people and hands appear IN FRONT of the pet world.
  * Drawn last, it fades the 3D picture out wherever the vision mask says a person or hand is,
- * so the real camera image (video underneath, or the AR passthrough) shows through at full
- * resolution with soft edges.
+ * so the real camera image (video underneath, or the AR passthrough) shows through.
+ *
+ * Edges: the mask is low resolution (~256 px), so it is upsampled with a joint bilateral
+ * filter guided by the full-resolution camera picture – mask samples whose colour matches
+ * this pixel count more – which snaps the cut-out to the real outline of hair, shoulders and
+ * fingers instead of a blurry blob. Pixels far from any edge skip the work entirely.
  */
 export function Occluder() {
+  const radius = vision.profile.tier === 'high' ? 2 : 1;
   const { mesh, tex, mat } = useMemo(() => {
     const tex = new THREE.CanvasTexture(vision.mask);
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
     const mat = new THREE.ShaderMaterial({
-      uniforms: { tMask: { value: tex }, uScale: { value: new THREE.Vector2(1, 1) }, uOffset: { value: new THREE.Vector2() }, uTexel: { value: new THREE.Vector2(1 / 256, 1 / 256) }, uHole: { value: new THREE.Vector4(0.5, 0.5, 0, 0) } },
+      defines: { R: radius },
+      uniforms: {
+        tMask: { value: tex },
+        tGuide: { value: null as THREE.Texture | null },
+        uGuide: { value: 0 },
+        uScale: { value: new THREE.Vector2(1, 1) },
+        uOffset: { value: new THREE.Vector2() },
+        uTexel: { value: new THREE.Vector2(1 / 256, 1 / 256) },
+        uHole: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },
+      },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
         void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */ `
-        uniform sampler2D tMask;
+        uniform sampler2D tMask, tGuide;
+        uniform float uGuide;
         uniform vec2 uScale, uOffset, uTexel;
         uniform vec4 uHole;
         varying vec2 vUv;
+        float m(vec2 p) { return texture2D(tMask, p).a; }
         void main() {
           vec2 img = vec2(vUv.x, 1.0 - vUv.y) * uScale + uOffset;
           if (img.x < 0.0 || img.y < 0.0 || img.x > 1.0 || img.y > 1.0) discard;
           vec2 t = vec2(img.x, 1.0 - img.y);
-          // 9-tap tent blur (about 1.5 mask pixels) so the upscaled cut-out edge is smooth, not stair-stepped.
-          vec2 o = uTexel * 1.5;
-          float a = texture2D(tMask, t).a * 0.25;
-          a += (texture2D(tMask, t + vec2(o.x, 0.0)).a + texture2D(tMask, t - vec2(o.x, 0.0)).a + texture2D(tMask, t + vec2(0.0, o.y)).a + texture2D(tMask, t - vec2(0.0, o.y)).a) * 0.125;
-          a += (texture2D(tMask, t + o).a + texture2D(tMask, t - o).a + texture2D(tMask, t + vec2(o.x, -o.y)).a + texture2D(tMask, t + vec2(-o.x, o.y)).a) * 0.0625;
-          // Re-sharpen the middle of the edge a little so it doesn't look hazy.
-          a = smoothstep(0.08, 0.92, a);
+          // Quick look around: nothing there (most of the screen) -> no work at all.
+          vec2 o = uTexel * float(R) * 1.5;
+          float c = m(t);
+          float lo = min(min(min(m(t + vec2(o.x, 0.0)), m(t - vec2(o.x, 0.0))), min(m(t + vec2(0.0, o.y)), m(t - vec2(0.0, o.y)))), c);
+          float hi = max(max(max(m(t + vec2(o.x, 0.0)), m(t - vec2(o.x, 0.0))), max(m(t + vec2(0.0, o.y)), m(t - vec2(0.0, o.y)))), c);
+          if (hi < 0.02) discard;
+          float a;
+          if (lo > 0.98) a = 1.0;
+          else if (uGuide > 0.5) {
+            // Joint bilateral upsampling guided by the camera colours.
+            vec3 c0 = texture2D(tGuide, t).rgb;
+            float sum = 0.0, wsum = 0.0;
+            for (int j = -R; j <= R; j++)
+              for (int i = -R; i <= R; i++) {
+                vec2 p = t + vec2(float(i), float(j)) * uTexel;
+                vec3 d = texture2D(tGuide, p).rgb - c0;
+                float w = exp(-float(i * i + j * j) / (0.9 * float(R * R) + 0.6) - dot(d, d) * 28.0);
+                sum += m(p) * w;
+                wsum += w;
+              }
+            a = sum / max(wsum, 1e-4);
+            a = smoothstep(0.3, 0.7, a);
+          } else {
+            // No camera picture to follow (WebXR): soft tent blur, then re-sharpen.
+            vec2 q = uTexel * 1.5;
+            a = c * 0.25;
+            a += (m(t + vec2(q.x, 0.0)) + m(t - vec2(q.x, 0.0)) + m(t + vec2(0.0, q.y)) + m(t - vec2(0.0, q.y))) * 0.125;
+            a += (m(t + q) + m(t - q) + m(t + vec2(q.x, -q.y)) + m(t + vec2(-q.x, q.y))) * 0.0625;
+            a = smoothstep(0.2, 0.8, a);
+          }
           if (uHole.z > 0.0) {
-            vec2 d = (vec2(vUv.x, 1.0 - vUv.y) - uHole.xy) / uHole.zw;
-            a *= smoothstep(0.8, 1.0, length(d));
+            vec2 h = (vec2(vUv.x, 1.0 - vUv.y) - uHole.xy) / uHole.zw;
+            a *= smoothstep(0.8, 1.0, length(h));
           }
           gl_FragColor = vec4(0.0, 0.0, 0.0, a);
         }`,
@@ -63,12 +102,17 @@ export function Occluder() {
     mesh.renderOrder = 10000;
     mesh.raycast = () => undefined;
     return { mesh, tex, mat };
-  }, []);
+  }, [radius]);
+
+  // The camera video as a texture (the guide for the edges). The weakest devices skip it.
+  const guide = useRef<{ video: HTMLVideoElement; tex: THREE.VideoTexture } | null>(null);
   useEffect(
     () => () => {
       tex.dispose();
       mat.dispose();
       mesh.geometry.dispose();
+      guide.current?.tex.dispose();
+      guide.current = null;
     },
     [tex, mat, mesh],
   );
@@ -89,6 +133,19 @@ export function Occluder() {
       tex.needsUpdate = true;
       mat.uniforms.uTexel.value.set(1 / Math.max(1, vision.mask.width), 1 / Math.max(1, vision.mask.height));
     }
+    const video = vision.profile.tier === 'low' ? null : vision.guide;
+    if (video !== (guide.current?.video ?? null)) {
+      guide.current?.tex.dispose();
+      guide.current = null;
+      if (video) {
+        const vt = new THREE.VideoTexture(video);
+        vt.minFilter = vt.magFilter = THREE.LinearFilter;
+        vt.generateMipmaps = false;
+        guide.current = { video, tex: vt };
+      }
+      mat.uniforms.tGuide.value = guide.current?.tex ?? null;
+    }
+    mat.uniforms.uGuide.value = guide.current && video && video.readyState >= 2 ? 1 : 0;
     mat.uniforms.uScale.value.set(vision.uvScale[0], vision.uvScale[1]);
     mat.uniforms.uOffset.value.set(vision.uvOffset[0], vision.uvOffset[1]);
     const h = occlusionHole;
