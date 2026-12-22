@@ -1,7 +1,7 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
-import type { HandHoverDetail } from '../ar/handInput';
+import { handState, type GestureDetail, type HandHoverDetail } from '../ar/handInput';
 import { audio } from '../audio/AudioEngine';
 import { getFood } from '../game/content';
 import { isInBowl } from '../game/FeedingSystem';
@@ -12,7 +12,8 @@ import { createEffects } from './effects';
 import { createFoodModel, createPetModel, type PetModel } from './models';
 import { buildEnvironment } from './environments';
 import { BITE_PERIOD } from './pets';
-import { heartTexture, makeBowl, questionTexture, sprite } from './sprites';
+import { occlusionHole } from './Occluder';
+import { heartTexture, makeBowl, questionTexture, sleepTexture, sprite } from './sprites';
 import { blobShadow, disposeObject, geo, toon } from './toon';
 
 /**
@@ -29,16 +30,20 @@ interface Props {
 }
 
 type FoodMode = 'none' | 'spawn' | 'drag' | 'fly' | 'eaten' | 'return';
-type Act = 'select' | 'idle' | 'walkIn' | 'sniff' | 'eat' | 'chew' | 'yum' | 'happy' | 'walkBack' | 'refuse' | 'confused' | 'tickle';
+type Act = 'select' | 'idle' | 'walkIn' | 'sniff' | 'eat' | 'chew' | 'yum' | 'happy' | 'walkBack' | 'refuse' | 'confused' | 'tickle' | 'greet' | 'spin' | 'beg' | 'sleep' | 'cheer';
 
 const BOWL = new THREE.Vector3(0, 0, 0.42);
 const SPAWN = new THREE.Vector3(0.52, 0, 0.78);
 const LIFT = 0.16;
 const MAX_R = 1.6;
+/** Calm moments where the pet is free to play (not in the middle of eating). */
+const PLAYFUL: Act[] = ['idle', 'tickle', 'greet', 'spin', 'beg', 'sleep', 'cheer'];
+const ACT_LEN: Partial<Record<Act, number>> = { tickle: 1.2, greet: 1.6, spin: 1.2, beg: 2.2, sleep: 5, cheer: 1.3 };
 
 const ACT_MOOD: Record<Act, PetMood> = {
   select: 'select', idle: 'idle', walkIn: 'walk', sniff: 'sniff', eat: 'eat', chew: 'chew', yum: 'yum',
   happy: 'happy', walkBack: 'walk', refuse: 'refuse', confused: 'confused', tickle: 'tickle',
+  greet: 'greet', spin: 'spin', beg: 'beg', sleep: 'sleep', cheer: 'excited',
 };
 
 export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Props) {
@@ -66,6 +71,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
   const shadows = useMemo(() => ({ pet: blobShadow(1, 0.3), bowl: blobShadow(bowlR * 2.6, 0.25), food: blobShadow(0.32, 0.25) }), [bowlR]);
   const hearts = useMemo(() => [0, 1, 2].map(() => sprite(heartTexture(), 0.16)), []);
   const question = useMemo(() => sprite(questionTexture(), 0.3), []);
+  const zees = useMemo(() => [0, 1, 2].map(() => sprite(sleepTexture(), 0.12)), []);
   const fx = useMemo(() => createEffects(), []);
   useEffect(() => () => fx.dispose(), [fx]);
 
@@ -84,6 +90,8 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     prev: new THREE.Vector3(),
     tilt: new THREE.Vector2(),
     look: new THREE.Vector3(),
+    // Riding on the child's palm: k = 0 at home … 1 on the palm.
+    palm: { on: false, k: 0, lost: 0, cool: 0, pos: new THREE.Vector3(), yaw: 0, fresh: true },
     food: { mode: 'none' as FoodMode, id: '', pos: SPAWN.clone(), from: new THREE.Vector3(), t: 0, scale: 1, pointerId: -1 },
   });
   const setAct = (a: Act) => {
@@ -277,7 +285,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       if (f.mode === 'drag' || f.mode === 'fly') return;
       // Tap the pet: it giggles.
       if (ray.intersectObject(petHolder.current, true).length > 0) {
-        if (st.current.act !== 'idle') return;
+        if (!PLAYFUL.includes(st.current.act)) return;
         setAct('tickle');
         audio.play('giggle');
         audio.petSound(animal.sound);
@@ -306,6 +314,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
         pet: () => toScreen(new THREE.Vector3(0, (pet?.height ?? 1) * 0.45, st.current.petZ)),
         foodMode: () => f.mode,
         act: () => st.current.act,
+        palm: () => ({ on: st.current.palm.on, k: st.current.palm.k, hole: { ...occlusionHole }, holder: petHolder.current.position.toArray() }),
       };
     }
     const unsub = dragBus.subscribe((id, x, y, pid) => {
@@ -338,7 +347,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
         return;
       }
       // A few frames of stroking in a row, not a single pass, counts as petting.
-      if (++strokes < 4 || now < cooldownUntil || st.current.act !== 'idle') return;
+      if (++strokes < 4 || now < cooldownUntil || !PLAYFUL.includes(st.current.act) || st.current.palm.on) return;
       strokes = 0;
       cooldownUntil = now + 2200;
       setAct('tickle');
@@ -349,6 +358,67 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     return () => window.removeEventListener('ar-hand', onHand);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pet, animal]);
+
+  useEffect(() => () => void (occlusionHole.on = false), []);
+
+  // ----- Real-hand gestures: the pet (and its world) answer back -----
+  useEffect(() => {
+    const onGesture = (e: Event) => {
+      const { type } = (e as CustomEvent<GestureDetail>).detail;
+      if (!pet || !interactiveRef.current) return;
+      const s = st.current;
+      const fm = s.food.mode;
+      if (type === 'wave') env.react?.gust(1);
+      if (type === 'clap') env.react?.celebrate();
+      // Never interrupt eating or a food being carried.
+      if (!PLAYFUL.includes(s.act) || fm === 'drag' || fm === 'fly') return;
+      const top = new THREE.Vector3(0, pet.height + 0.1, 0);
+      petHolder.current.localToWorld(top);
+      root.current.worldToLocal(top);
+      switch (type) {
+        case 'wave':
+          // Waving hello: it waves back.
+          setAct('greet');
+          audio.petSound(animal.sound);
+          break;
+        case 'thumbsUp':
+          setAct('spin');
+          audio.play('star');
+          fx.sparkle(top);
+          break;
+        case 'peace':
+          setAct('beg');
+          audio.play('giggle');
+          break;
+        case 'fist':
+          // A closed hand is "shh, nap time" (unless the pet is riding on it: then it hops off).
+          if (s.palm.on || s.palm.cool > 0) return;
+          setAct('sleep');
+          audio.play('whoosh');
+          break;
+        case 'clap':
+          setAct('cheer');
+          audio.play('cheer');
+          audio.petSound(animal.sound);
+          fx.sparkle(top);
+          break;
+      }
+    };
+    window.addEventListener('ar-gesture', onGesture);
+    return () => window.removeEventListener('ar-gesture', onGesture);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pet, animal, env]);
+
+  // Scratch vectors for hand ↔ stage maths in the frame loop.
+  const hv = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), d: new THREE.Vector3() }), []);
+  /** A point along the ray through screen (x, y), `depth` world units in front of the camera. */
+  const screenToWorld = (x: number, y: number, depth: number, out: THREE.Vector3) => {
+    setRay(x, y);
+    const cam = activeCamera();
+    const fwd = hv.d.set(0, 0, -1).transformDirection(cam.matrixWorld);
+    const along = depth / Math.max(0.2, ray.ray.direction.dot(fwd));
+    return out.copy(ray.ray.direction).multiplyScalar(along).add(ray.ray.origin);
+  };
 
   // ----- Per-frame director -----
   useFrame((_, rawDt) => {
@@ -509,42 +579,128 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
         if (s.actT > 1.4) setAct('walkBack');
         break;
       case 'tickle':
-        if (s.actT > 1.2) setAct('idle');
+      case 'greet':
+      case 'spin':
+      case 'beg':
+      case 'sleep':
+      case 'cheer':
+        if (s.actT > (ACT_LEN[s.act] ?? 1.2)) setAct('idle');
         break;
     }
+
+    // ---- Real hands: ride on an open palm, follow a pointing finger ----
+    const hs = handState;
+    const pr = s.palm;
+    const cam = activeCamera();
+    const rect = viewRect();
+    pr.cool -= dt;
+    const playful = PLAYFUL.includes(s.act) && f.mode !== 'drag' && f.mode !== 'fly' && f.mode !== 'eaten';
+    if (!pr.on) {
+      // Hold a flat open hand still for a moment and the pet hops on.
+      if (pet && interactive && playful && pr.cool <= 0 && hs.present && hs.shape === 'open' && hs.still > 0.7 && hs.size > 40) {
+        pr.on = true;
+        pr.lost = 0;
+        pr.fresh = true;
+        setAct('idle');
+        audio.play('whoosh');
+        audio.petSound(animal.sound);
+      }
+    } else {
+      // Hops back down when the hand closes or goes away, or when there is food to eat.
+      const holding = hs.present && hs.shape !== 'fist';
+      pr.lost = holding ? 0 : pr.lost + dt;
+      if (pr.lost > 0.35 || !playful) {
+        pr.on = false;
+        pr.cool = 1.5;
+        audio.play('drop');
+      }
+    }
+    if (pet && pr.on && hs.present) {
+      // Put the pet where its feet are on the palm, at the depth where it looks palm-sized.
+      const fpx = (rect.height / 2) * cam.projectionMatrix.elements[5];
+      const stageScale = root.current.getWorldScale(hv.a).y;
+      const want = Math.max(70, hs.size * 1.6);
+      const depth = THREE.MathUtils.clamp((fpx * pet.height * stageScale) / want, 0.08, 20);
+      const local = root.current.worldToLocal(screenToWorld(hs.palm.x, hs.palm.y - hs.size * 0.05, depth, hv.b));
+      if (pr.fresh) pr.pos.copy(local);
+      else pr.pos.lerp(local, 1 - Math.exp(-dt * 14));
+      const camLocal = root.current.worldToLocal(cam.getWorldPosition(hv.c));
+      const yaw = Math.atan2(camLocal.x - pr.pos.x, camLocal.z - pr.pos.z);
+      pr.yaw = pr.fresh ? yaw : pr.yaw + Math.atan2(Math.sin(yaw - pr.yaw), Math.cos(yaw - pr.yaw)) * (1 - Math.exp(-dt * 8));
+      pr.fresh = false;
+    }
+    pr.k = THREE.MathUtils.clamp(pr.k + (pr.on && !pr.fresh ? dt : -dt) / 0.45, 0, 1);
+    const ride = pr.k * pr.k * (3 - 2 * pr.k);
+    const ph = petHolder.current;
+    ph.position.set(pr.pos.x * ride, pr.pos.y * ride + Math.sin(pr.k * Math.PI) * 0.35, THREE.MathUtils.lerp(s.petZ, pr.pos.z, ride));
+    ph.rotation.y = pr.yaw * ride;
+
+    // Pointing finger: the pet watches it, and the world's butterfly flies over to it.
+    const pointing = hs.present && hs.shape === 'point';
+    if (pointing) {
+      const depth = root.current.getWorldPosition(hv.a).sub(cam.getWorldPosition(hv.c)).length() * 0.9;
+      const tip = screenToWorld(hs.tip.x, hs.tip.y, depth, hv.b);
+      env.react?.point(root.current.worldToLocal(tip.clone()));
+    } else env.react?.point(null);
 
     let mood = ACT_MOOD[s.act];
     const watching = f.mode === 'drag' || f.mode === 'fly';
     if (s.act === 'idle') {
-      if (Math.abs(s.petZ - homeZ) > 0.03) mood = 'walk';
+      if (pr.k > 0) mood = hs.speed > 3 ? 'excited' : 'sit';
+      else if (Math.abs(s.petZ - homeZ) > 0.03) mood = 'walk';
       else if (watching && Math.hypot(holder.position.x - BOWL.x, holder.position.z - BOWL.z) < 0.55) mood = 'excited';
     }
     if (pet) {
+      ph.updateMatrixWorld();
       if (watching) pet.setLook(s.look.set(holder.position.x, holder.position.y + 0.05, holder.position.z - s.petZ));
+      else if (pointing && pr.k === 0) pet.setLook(ph.worldToLocal(screenToWorld(hs.tip.x, hs.tip.y, root.current.getWorldPosition(hv.a).sub(cam.getWorldPosition(hv.c)).length() * 0.9, s.look)));
+      else if (pr.k > 0.5) pet.setLook(ph.worldToLocal(cam.getWorldPosition(s.look)));
       else pet.setLook(null);
       pet.update(mood, dt);
-      petHolder.current.position.z = s.petZ;
+      shadows.pet.visible = pr.k < 0.05;
       shadows.pet.position.set(0, 0.002, s.petZ);
       shadows.pet.scale.setScalar(pet.mouthForward * 1.1);
+
+      // The pet on the palm is in front of the hand: keep it out of the hand cut-out.
+      occlusionHole.on = pr.k > 0.2;
+      if (occlusionHole.on) {
+        const feet = ph.localToWorld(hv.a.set(0, 0, 0)).project(cam);
+        const head = ph.localToWorld(hv.b.set(0, pet.height, 0)).project(cam);
+        const fy = (1 - feet.y) / 2, hy = (1 - head.y) / 2;
+        const ry = Math.max(0.02, Math.abs(fy - hy) * 0.62);
+        occlusionHole.x = ((feet.x + head.x) / 2 + 1) / 2;
+        occlusionHole.y = (fy + hy) / 2;
+        occlusionHole.ry = ry;
+        occlusionHole.rx = (ry * 0.95 * rect.height) / rect.width;
+      }
     }
     fx.update(dt);
     env.update(dt);
 
-    // Reaction sprites
-    const heartsOn = s.act === 'happy' || s.act === 'tickle';
+    // Reaction sprites (they follow the pet, even onto the palm)
+    const px = ph.position.x, py = ph.position.y, pz = ph.position.z;
+    const heartsOn = s.act === 'happy' || s.act === 'tickle' || s.act === 'cheer';
     hearts.forEach((h, i) => {
       h.visible = heartsOn;
       if (heartsOn) {
         const k = (s.actT * 0.7 + i / 3) % 1;
-        h.position.set((i - 1) * 0.18, petTop + k * 0.35, s.petZ + 0.1);
-        h.scale.setScalar((s.act === 'tickle' ? 0.11 : 0.16) * (0.6 + 0.4 * Math.sin(k * Math.PI)));
+        h.position.set(px + (i - 1) * 0.18, py + petTop + k * 0.35, pz + 0.1);
+        h.scale.setScalar((s.act === 'happy' ? 0.16 : 0.11) * (0.6 + 0.4 * Math.sin(k * Math.PI)));
         (h.material as THREE.SpriteMaterial).opacity = 1 - k;
       }
     });
     question.visible = s.act === 'confused';
-    question.position.set(0.22, petTop + Math.sin(s.actT * 4) * 0.03, s.petZ + 0.1);
+    question.position.set(px + 0.22, py + petTop + Math.sin(s.actT * 4) * 0.03, pz + 0.1);
     question.scale.setScalar(0.3 * Math.min(1, s.actT * 5));
-  });
+    const sleeping = s.act === 'sleep';
+    zees.forEach((z, i) => {
+      z.visible = sleeping && s.actT > 0.5;
+      if (!z.visible) return;
+      const k = (s.actT * 0.45 + i / 3) % 1;
+      z.position.set(px + 0.12 + k * 0.18 + Math.sin(k * 6) * 0.03, py + petTop * 0.8 + k * 0.4, pz + 0.05);
+      z.scale.setScalar(0.07 + k * 0.09);
+      (z.material as THREE.SpriteMaterial).opacity = Math.sin(k * Math.PI);
+    });  });
 
   return (
     <group ref={root}>
@@ -566,6 +722,9 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
         <primitive key={i} object={h} />
       ))}
       <primitive object={question} />
+      {zees.map((z, i) => (
+        <primitive key={'z' + i} object={z} />
+      ))}
     </group>
   );
 }

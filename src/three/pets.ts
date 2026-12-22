@@ -307,7 +307,7 @@ const FIDGETS: Record<Kind, string[]> = {
   chick: ['peck', 'flap', 'lookAround'],
 };
 const FIDGET_DUR: Record<string, number> = { bodyLick: 3.4, sniffAir: 1, hop: 0.8, groom: 1.4, earFlick: 0.6, tailSwish: 1.2, pawLick: 1.6, meow: 1, stretch: 1.8, wagBig: 1.2, bark: 0.9, playBow: 1.5, peck: 1.2, flap: 0.8, lookAround: 1.5 };
-const LOOKING_MOODS: PetMood[] = ['idle', 'walk', 'excited'];
+const LOOKING_MOODS: PetMood[] = ['idle', 'walk', 'excited', 'sit'];
 
 const clamp = THREE.MathUtils.clamp;
 const damp = (cur: number, target: number, rate: number, dt: number) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
@@ -596,6 +596,86 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
       r.ears.forEach((e, i) => (e.rotation.x = Math.sin(mt * 18 + i) * 0.4 * k));
       r.wings.forEach((w, i) => (w.rotation.z = -side(i) * Math.abs(Math.sin(mt * 24)) * 0.9 * k));
       wagTail(18, 0.6);
+      break;
+    }
+    case 'sit': {
+      // Riding on a child's palm: settled, content, slow tail, little happy squints.
+      body.scale.set(1 - breathe * 0.5, 1 + breathe, 1 - breathe * 0.5);
+      body.position.y = -0.015;
+      r.legs.forEach((l, i) => (l.rotation.x = i > 1 ? 0.25 : -0.12));
+      head.rotation.x = -0.12 + Math.sin(t * 1.3) * 0.04;
+      head.rotation.z = Math.sin(t * 0.7) * 0.1;
+      r.ears.forEach((e, i) => (e.rotation.x += 0.12 + Math.sin(t * 3 + i) * 0.05));
+      r.wings.forEach((w, i) => (w.rotation.z = -side(i) * (0.15 + Math.max(0, Math.sin(t * 1.5)) * Math.abs(Math.sin(t * 20)) * 0.4)));
+      wagTail(kind === 'dog' ? 9 : 2, kind === 'dog' ? 0.5 : 0.3);
+      if (Math.sin(t * 0.9) > 0.75) eyeY = Math.min(eyeY, 0.2);
+      if (kind === 'rabbit') wiggleNose(0.15, 20);
+      if (kind === 'cat') open = 0.04;
+      break;
+    }
+    case 'sleep': {
+      // Curled up for a nap: eyes shut, head tucked, slow deep breaths.
+      const k = clamp(mt / 0.6, 0, 1);
+      const slow = Math.sin(t * 1.4);
+      body.scale.set(1 + slow * 0.02, 1 + slow * 0.035 - 0.04 * k, 1 + slow * 0.02);
+      body.position.y = -0.03 * k;
+      head.rotation.x = 0.38 * k;
+      head.rotation.z = 0.22 * k;
+      head.rotation.y = -0.25 * k;
+      r.legs.forEach((l, i) => (l.rotation.x = (i > 1 ? 0.35 : -0.25) * k));
+      r.ears.forEach((e) => (e.rotation.x -= 0.35 * k));
+      r.wings.forEach((w, i) => (w.rotation.z = -side(i) * 0.05));
+      if (r.tail) r.tail.rotation.z = 0.5 * k;
+      eyeY = Math.min(eyeY, 1 - 0.95 * k);
+      open = kind === 'dog' ? 0.12 : 0;
+      break;
+    }
+    case 'greet': {
+      // Waves back: one front paw (or wing) up and waving, head tilted, mouth open.
+      const env = Math.sin(Math.PI * clamp(mt / 1.6, 0, 1));
+      const wv = Math.sin(mt * 11);
+      if (kind === 'chick') r.wings[1].rotation.z = -(0.9 + wv * 0.5) * env;
+      else if (r.legs[1]) {
+        r.legs[1].rotation.x = -1.25 * env;
+        r.legs[1].rotation.z = wv * 0.35 * env;
+      }
+      body.rotation.z = -0.06 * env;
+      head.rotation.z = 0.2 * env;
+      head.rotation.x = -0.15 * env;
+      open = Math.max(open, 0.55 * env);
+      r.ears.forEach((e, i) => (e.rotation.x += Math.sin(mt * 10 + i) * 0.2 * env));
+      wagTail(16, 0.6);
+      eyeSize = 1 + 0.1 * env;
+      break;
+    }
+    case 'spin': {
+      // A happy twirl in place.
+      const k = clamp(mt / 1.1, 0, 1);
+      body.rotation.y = (k * k * (3 - 2 * k)) * Math.PI * 2;
+      const env = Math.sin(Math.PI * k);
+      r.legs.forEach((l, i) => (l.rotation.x = Math.sin(mt * 16 + i * 1.6) * 0.4 * env));
+      r.wings.forEach((w, i) => (w.rotation.z = -side(i) * Math.abs(Math.sin(mt * 22)) * env));
+      r.ears.forEach((e) => (e.rotation.x -= 0.3 * env));
+      eyeY = Math.min(eyeY, 1 - 0.85 * env);
+      open = 0.5 + 0.2 * env;
+      wagTail(18, 0.7);
+      break;
+    }
+    case 'beg': {
+      // Sits up on the back legs with front paws together ("pretty please").
+      const env = clamp(mt / 0.35, 0, 1) * clamp((2.2 - mt) / 0.35, 0, 1);
+      body.rotation.x = (kind === 'chick' ? -0.15 : -0.42) * env;
+      body.position.y = 0.02 * env;
+      if (kind !== 'chick') r.legs.forEach((l, i) => {
+        if (i > 1) l.rotation.x = 0.42 * env;
+        else l.rotation.x = (-0.7 + Math.sin(mt * 8) * 0.15) * env;
+      });
+      r.wings.forEach((w, i) => (w.rotation.z = -side(i) * (0.5 + Math.abs(Math.sin(mt * 12)) * 0.5) * env));
+      head.rotation.x = 0.3 * env;
+      head.rotation.z = Math.sin(mt * 3) * 0.15 * env;
+      eyeSize = 1 + 0.15 * env;
+      open = Math.max(open, 0.3 * env);
+      wagTail(14, 0.5);
       break;
     }
   }

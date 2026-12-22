@@ -4,6 +4,12 @@ import * as THREE from 'three';
 import { vision } from '../ar/vision';
 
 /**
+ * Screen area (uv 0..1 from the top-left) where the 3D scene must stay visible even though a
+ * hand is there – e.g. the pet sitting on a child's palm is in front of that palm.
+ */
+export const occlusionHole = { on: false, x: 0.5, y: 0.5, rx: 0.1, ry: 0.1 };
+
+/**
  * Lets real people and hands appear IN FRONT of the pet world.
  * Drawn last, it fades the 3D picture out wherever the vision mask says a person or hand is,
  * so the real camera image (video underneath, or the AR passthrough) shows through at full
@@ -15,13 +21,14 @@ export function Occluder() {
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
     const mat = new THREE.ShaderMaterial({
-      uniforms: { tMask: { value: tex }, uScale: { value: new THREE.Vector2(1, 1) }, uOffset: { value: new THREE.Vector2() }, uTexel: { value: new THREE.Vector2(1 / 256, 1 / 256) } },
+      uniforms: { tMask: { value: tex }, uScale: { value: new THREE.Vector2(1, 1) }, uOffset: { value: new THREE.Vector2() }, uTexel: { value: new THREE.Vector2(1 / 256, 1 / 256) }, uHole: { value: new THREE.Vector4(0.5, 0.5, 0, 0) } },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
         void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: /* glsl */ `
         uniform sampler2D tMask;
         uniform vec2 uScale, uOffset, uTexel;
+        uniform vec4 uHole;
         varying vec2 vUv;
         void main() {
           vec2 img = vec2(vUv.x, 1.0 - vUv.y) * uScale + uOffset;
@@ -34,6 +41,10 @@ export function Occluder() {
           a += (texture2D(tMask, t + o).a + texture2D(tMask, t - o).a + texture2D(tMask, t + vec2(o.x, -o.y)).a + texture2D(tMask, t + vec2(-o.x, o.y)).a) * 0.0625;
           // Re-sharpen the middle of the edge a little so it doesn't look hazy.
           a = smoothstep(0.08, 0.92, a);
+          if (uHole.z > 0.0) {
+            vec2 d = (vec2(vUv.x, 1.0 - vUv.y) - uHole.xy) / uHole.zw;
+            a *= smoothstep(0.8, 1.0, length(d));
+          }
           gl_FragColor = vec4(0.0, 0.0, 0.0, a);
         }`,
       transparent: true,
@@ -80,6 +91,8 @@ export function Occluder() {
     }
     mat.uniforms.uScale.value.set(vision.uvScale[0], vision.uvScale[1]);
     mat.uniforms.uOffset.value.set(vision.uvOffset[0], vision.uvOffset[1]);
+    const h = occlusionHole;
+    mat.uniforms.uHole.value.set(h.x, h.y, h.on ? h.rx : 0, h.on ? h.ry : 1);
   });
   return <primitive object={mesh} />;
 }

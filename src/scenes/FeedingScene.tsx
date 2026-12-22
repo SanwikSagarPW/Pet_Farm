@@ -13,6 +13,7 @@ import { Button, IconButton } from '../components/Button';
 import { FeedbackPanel } from '../components/FeedbackPanel';
 import { FoodTray } from '../components/FoodTray';
 import { HandCursor } from '../components/HandCursor';
+import { HandTips } from '../components/HandTips';
 import { Icon } from '../components/Icons';
 import { ErrorBoundary } from '../components/LoadingScreen';
 import { QuizCard } from '../components/QuizCard';
@@ -297,6 +298,7 @@ export function FeedingScene() {
             <p className="text-lg font-extrabold">{hint}</p>
           </div>
         )}
+        {handsOn && inAR && ar.status === 'running' && !needsPlacing && !showFeedback && !showQuiz && <HandTips pet={animal.name} />}
 
         <div className="flex-1" />
 

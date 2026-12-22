@@ -65,6 +65,18 @@ export const sparkleTexture = () =>
     ctx.fill();
   });
 
+export const sleepTexture = () =>
+  draw('zzz', (ctx) => {
+    ctx.font = '900 92px Nunito, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeText('z', 64, 62);
+    ctx.fillStyle = '#7C8FE0';
+    ctx.fillText('z', 64, 62);
+  });
 export function sprite(tex: THREE.Texture, size: number) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
   s.scale.setScalar(size);

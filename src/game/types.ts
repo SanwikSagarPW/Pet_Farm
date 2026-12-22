@@ -10,7 +10,7 @@ export interface ModelRef {
   clips?: Partial<Record<PetMood, string>>;
 }
 
-export type PetMood = 'idle' | 'select' | 'walk' | 'excited' | 'sniff' | 'eat' | 'chew' | 'yum' | 'happy' | 'refuse' | 'confused' | 'tickle';
+export type PetMood = 'idle' | 'select' | 'walk' | 'excited' | 'sniff' | 'eat' | 'chew' | 'yum' | 'happy' | 'refuse' | 'confused' | 'tickle' | 'sit' | 'sleep' | 'greet' | 'spin' | 'beg';
 
 export interface Animal {
   id: string;

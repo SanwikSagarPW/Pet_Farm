@@ -141,7 +141,7 @@ Tap a pet at any time to make it giggle.
 
 ## Pet worlds
 
-Each pet has its own themed world in `src/three/environments` (meadow, living room, backyard, farmyard). Tap the props to play with them (carrot patch, yarn ball, sprinkler, pond...), and watch for the golden star that floats up now and then.
+Each pet has its own themed world in `src/three/environments` (meadow, living room, backyard, farmyard). Tap the props to play with them (carrot patch, yarn ball, sprinkler, pond...), and watch for the golden star that floats up now and then. Every world also has swaying grass, things drifting on the breeze (petals, leaves, feathers or dust motes) and a friendly butterfly.
 
 ## Offline and slow connections
 
@@ -153,6 +153,12 @@ All vision runs on the device, in a Web Worker (`src/ar/vision.worker.ts`), usin
 
 - **Occlusion:** the person mask is smoothed over time, combined with an exact hand shape drawn from the hand landmarks, and applied inside the 3D render (`src/three/Occluder.tsx`). The real full-resolution camera image of people and hands shows through in front of the pet world, with soft edges.
 - **Play with real hands** (`src/ar/handInput.ts`): pinch your thumb and index finger to press. Pinch a food in the basket, move it to the bowl and let go to feed. Pinch-tap props, buttons and quiz answers. Wave an open hand over the pet to pet it. An on-screen ring follows your fingertips.
+- **Hand tricks** (`src/ar/gestures.ts` recognises the hand shape, `handInput.ts` the motion):
+  - Hold a flat open hand still: the pet hops onto your palm and rides along. Close your hand or take it away and it hops back down.
+  - Wave: the pet waves back, and a gust of wind blows through its world.
+  - Thumbs up: a happy twirl. Peace sign: the pet sits up and begs.
+  - Point: the pet watches your finger and the world's butterfly flies over to it.
+  - Clap: every prop in the world plays at once. Fist: nap time (tap or pet it to wake it up).
 - **WebXR phones:** the game asks for `camera-access` so hands and people work in full AR too; if the phone doesn't grant it, touch is used.
 
 ## Floor detection

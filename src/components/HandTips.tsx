@@ -1,0 +1,28 @@
+import { useEffect, useState } from 'react';
+
+/** Rotating tips that teach the hand tricks, one at a time. */
+export function HandTips({ pet }: { pet: string }) {
+  const tips = [
+    ['✋', `Hold your hand flat and still – ${pet} hops on!`],
+    ['👋', `Wave hello to ${pet}`],
+    ['👍', 'Thumbs up for a twirl'],
+    ['✌️', `Peace sign: ${pet} sits up and begs`],
+    ['👉', 'Point – the butterfly comes to your finger'],
+    ['👏', 'Clap for a party'],
+    ['✊', 'Make a fist for nap time'],
+  ];
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setI((n) => n + 1), 4500);
+    return () => clearInterval(id);
+  }, []);
+  const [icon, text] = tips[i % tips.length];
+  return (
+    <div key={i} className="pop-in pointer-events-none mx-auto mt-2 flex max-w-[92%] items-center gap-2 rounded-full bg-white/80 py-1 pr-4 pl-2 shadow-soft backdrop-blur">
+      <span className="grid size-8 place-items-center rounded-full bg-amber-100 text-lg" aria-hidden>
+        {icon}
+      </span>
+      <p className="text-sm font-bold short:text-xs">{text}</p>
+    </div>
+  );
+}

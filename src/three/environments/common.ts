@@ -14,6 +14,15 @@ export interface Environment {
   group: THREE.Group;
   props: Prop[];
   update: (dt: number) => void;
+  /** Ways the world reacts to the child's real hands (added by the shared ambient layer). */
+  react?: {
+    /** A gust of wind (wave): grass and flowers sway, critters flutter. */
+    gust(strength?: number): void;
+    /** Everything joins in (clap): every prop plays its animation. */
+    celebrate(): void;
+    /** A pointing fingertip in stage units (or null): the friendly critter flies to it. */
+    point(p: THREE.Vector3 | null): void;
+  };
 }
 
 export interface EnvOptions {
