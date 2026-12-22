@@ -1,17 +1,19 @@
 import { useEffect, useRef } from 'react';
 import { handCursor } from '../ar/handInput';
+import { onFrame, ORDER } from '../frameLoop';
 
 /** Shows where the child's real hand is pointing, and fills in when they pinch. */
 export function HandCursor() {
   const ring = useRef<HTMLDivElement>(null);
   const tips = useRef<(HTMLDivElement | null)[]>([]);
   useEffect(() => {
-    let raf = 0;
-    const loop = () => {
-      raf = requestAnimationFrame(loop);
+    let shown = false;
+    return onFrame(ORDER.cursor, () => {
       const r = ring.current;
-      if (!r) return;
       const c = handCursor;
+      // No hand: leave the page alone, so the browser has nothing to redraw.
+      if (!r || (!c.visible && !shown)) return;
+      shown = c.visible;
       r.style.opacity = c.visible ? '1' : '0';
       r.style.transform = `translate(${c.x}px, ${c.y}px) translate(-50%, -50%) scale(${c.pinching ? 0.8 : 1.15 - c.closeness * 0.3})`;
       r.style.background = c.pinching ? 'rgba(79, 199, 124, 0.85)' : `rgba(255, 255, 255, ${0.15 + c.closeness * 0.35})`;
@@ -21,9 +23,7 @@ export function HandCursor() {
         t.style.opacity = c.visible && p ? '1' : '0';
         if (p) t.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
       });
-    };
-    loop();
-    return () => cancelAnimationFrame(raf);
+    });
   }, []);
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 z-40">

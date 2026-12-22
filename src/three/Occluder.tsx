@@ -2,6 +2,7 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { vision } from '../ar/vision';
+import { perf, quality } from '../quality';
 
 /**
  * Screen area (uv 0..1 from the top-left) where the 3D scene must stay visible even though a
@@ -20,7 +21,7 @@ export const occlusionHole = { on: false, x: 0.5, y: 0.5, rx: 0.1, ry: 0.1 };
  * fingers instead of a blurry blob. Pixels far from any edge skip the work entirely.
  */
 export function Occluder() {
-  const radius = vision.profile.tier === 'high' ? 2 : 1;
+  const radius = quality.tier === 'high' ? 2 : 1;
   const { mesh, tex, mat } = useMemo(() => {
     const tex = new THREE.CanvasTexture(vision.mask);
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
@@ -53,8 +54,9 @@ export function Occluder() {
           // Quick look around: nothing there (most of the screen) -> no work at all.
           vec2 o = uTexel * float(R) * 1.5;
           float c = m(t);
-          float lo = min(min(min(m(t + vec2(o.x, 0.0)), m(t - vec2(o.x, 0.0))), min(m(t + vec2(0.0, o.y)), m(t - vec2(0.0, o.y)))), c);
-          float hi = max(max(max(m(t + vec2(o.x, 0.0)), m(t - vec2(o.x, 0.0))), max(m(t + vec2(0.0, o.y)), m(t - vec2(0.0, o.y)))), c);
+          vec4 n = vec4(m(t + vec2(o.x, 0.0)), m(t - vec2(o.x, 0.0)), m(t + vec2(0.0, o.y)), m(t - vec2(0.0, o.y)));
+          float lo = min(min(min(n.x, n.y), min(n.z, n.w)), c);
+          float hi = max(max(max(n.x, n.y), max(n.z, n.w)), c);
           if (hi < 0.02) discard;
           float a;
           if (lo > 0.98) a = 1.0;
@@ -120,7 +122,7 @@ export function Occluder() {
   const seen = useRef(-1);
   const size = useRef('');
   useFrame(() => {
-    mesh.visible = vision.running && vision.mask.width > 0;
+    mesh.visible = vision.running && vision.covering;
     if (!mesh.visible) return;
     if (vision.maskVersion !== seen.current) {
       seen.current = vision.maskVersion;
@@ -133,7 +135,7 @@ export function Occluder() {
       tex.needsUpdate = true;
       mat.uniforms.uTexel.value.set(1 / Math.max(1, vision.mask.width), 1 / Math.max(1, vision.mask.height));
     }
-    const video = vision.profile.tier === 'low' ? null : vision.guide;
+    const video = perf.sharpEdges ? vision.guide : null;
     if (video !== (guide.current?.video ?? null)) {
       guide.current?.tex.dispose();
       guide.current = null;

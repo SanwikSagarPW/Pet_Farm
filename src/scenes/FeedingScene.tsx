@@ -24,7 +24,9 @@ import { CameraRig, SurfaceRig, WebXRRig } from '../three/ARRigs';
 import { Lights } from '../three/Environment';
 import { FeedingWorld } from '../three/FeedingWorld';
 import { Occluder } from '../three/Occluder';
-import { setViewsHost } from '../three/liveViews';
+import { setCardsStill } from '../three/liveViews';
+import { PerfGovernor } from '../three/PerfGovernor';
+import { perf } from '../quality';
 import { setModelRenderer } from '../three/models';
 import { useContextRecovery } from '../three/useContextRecovery';
 
@@ -107,10 +109,10 @@ export function FeedingScene() {
 
   useEffect(() => () => void stopAR(), [stopAR]);
 
-  // Live food previews must draw inside the WebXR DOM overlay, which is this scene's UI layer.
+  // Leave the GPU to the pet while it is on screen here.
   useEffect(() => {
-    setViewsHost(surface.current);
-    return () => setViewsHost(null);
+    setCardsStill(true);
+    return () => setCardsStill(false);
   }, []);
 
   /** Tries one AR mode. Returns null on success or a kid-friendly error message. */
@@ -246,11 +248,13 @@ export function FeedingScene() {
           flat
           key={canvasKey}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
-          dpr={[1, 1.75]}
+          dpr={perf.dpr}
+          frameloop={ar.mode === 'webxr' ? 'always' : 'never'}
           camera={{ fov: 42, near: 0.05, far: 60 }}
           gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
           onCreated={onCanvasCreated}
         >
+          <PerfGovernor />
           <Lights />
           <Occluder />
           <SceneContent
@@ -274,7 +278,7 @@ export function FeedingScene() {
             <Icon.Back />
           </IconButton>
           <div className="flex min-w-0 flex-1 items-center justify-center">
-            <span className="truncate rounded-full bg-white/85 px-4 py-2 font-display text-lg font-black shadow-pop backdrop-blur">
+            <span className="truncate rounded-full bg-white/95 px-4 py-2 font-display text-lg font-black shadow-pop">
               {inAR && ar.mode ? MODE_INFO[ar.mode].title : `Feed ${animal.name}`}
             </span>
           </div>
@@ -310,7 +314,7 @@ export function FeedingScene() {
         )}
         {handsOn && inAR && ar.status === 'running' && !needsPlacing && !showFeedback && !showQuiz && <HandTips pet={animal.name} />}
         {handsLoading && !handsOn && inAR && ar.status === 'running' && (
-          <p className="pop-in pointer-events-none mx-auto mt-2 rounded-full bg-white/80 px-4 py-1 text-sm font-bold shadow-soft backdrop-blur">Getting hand magic ready… touch works too!</p>
+          <p className="pop-in pointer-events-none mx-auto mt-2 rounded-full bg-white/95 px-4 py-1 text-sm font-bold shadow-soft">Getting hand magic ready… touch works too!</p>
         )}
 
         <div className="flex-1" />
@@ -347,7 +351,7 @@ export function FeedingScene() {
         )}
 
         {inAR && ar.status === 'running' && !needsPlacing && !showFeedback && !showQuiz && (
-          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 grid -translate-y-1/2 gap-1.5 rounded-[2rem] bg-white/55 p-1.5 shadow-soft backdrop-blur ${ar.mode === 'camera' ? 'grid-cols-2 land:grid-cols-5' : 'grid-cols-1 land:grid-cols-6'}`}>
+          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 grid -translate-y-1/2 gap-1.5 rounded-[2rem] bg-white/80 p-1.5 shadow-soft ${ar.mode === 'camera' ? 'grid-cols-2 land:grid-cols-5' : 'grid-cols-1 land:grid-cols-6'}`}>
                 <IconButton label="Turn left" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ rotation: ar.rotation - 30 })}>
                   <Icon.Rotate style={{ transform: 'scaleX(-1)' }} />
                 </IconButton>

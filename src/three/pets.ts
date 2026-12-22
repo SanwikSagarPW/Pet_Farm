@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PetMood } from '../game/types';
+import { quality } from '../quality';
 import { bakeSculpt, Sculpt } from './petSculpt';
 import { featherSkinMaterial, furShellMaterial, furTime, geo, mesh, petSkinMaterial, pivot, shellGeometry, toon } from './toon';
 
@@ -7,6 +8,13 @@ import { featherSkinMaterial, furShellMaterial, furTime, geo, mesh, petSkinMater
 export const BITE_PERIOD = 0.46;
 
 type Kind = 'rabbit' | 'cat' | 'dog' | 'chick';
+
+export interface PetDetail {
+  /** Number of fur layers. */
+  shells: number;
+  /** Shown at card size. */
+  small: boolean;
+}
 
 interface Fidget {
   name: string;
@@ -87,26 +95,33 @@ function newRig(kind: Kind, height: number, mouthForward: number): PetRig {
  * Bakes the sculpt into ONE skinned mesh bound to the rig's pivots, plus (for furry pets)
  * fur shells over the same mesh. Accessories (eyes, nose, tongue...) stay as small parts.
  */
-function finish(r: PetRig, s: Sculpt, surface: 'fur' | 'feather') {
+async function finish(r: PetRig, s: Sculpt, surface: 'fur' | 'feather', { shells, small }: PetDetail) {
   // Bake in the rest pose (ears have a resting tilt).
   r.ears.forEach((e) => e.rotation.set(...((e.userData.rest as V3) ?? [0, 0, 0])));
-  const geometry = bakeSculpt(r.kind, r.root, s);
+  const geometry = await bakeSculpt(r.kind, r.root, s);
   r.root.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(s.bones() as unknown as THREE.Bone[]);
-  const body = new THREE.SkinnedMesh(geometry, surface === 'feather' ? featherSkinMaterial() : petSkinMaterial());
-  body.frustumCulled = false;
-  r.root.add(body);
-  body.bind(skeleton);
-  if (surface === 'fur') {
-    const shells = new THREE.SkinnedMesh(shellGeometry(geometry), furShellMaterial());
-    shells.frustumCulled = false;
-    shells.raycast = () => undefined;
-    r.root.add(shells);
-    shells.bind(skeleton);
-  }
+  const add = (g: THREE.BufferGeometry, m: THREE.Material) => {
+    const skinned = new THREE.SkinnedMesh(g, m);
+    skinned.frustumCulled = false;
+    // Known already; otherwise three.js re-skins every vertex on the CPU to work it out.
+    skinned.boundingBox = geometry.boundingBox!.clone();
+    skinned.boundingSphere = geometry.boundingSphere!.clone();
+    skinned.raycast = () => undefined;
+    r.root.add(skinned);
+    skinned.bind(skeleton);
+  };
+  add(geometry, surface === 'feather' ? featherSkinMaterial() : petSkinMaterial());
+  if (surface === 'fur') add(shellGeometry(geometry, shells), furShellMaterial(small ? 38 : quality.strands));
+
+  // Touches and petting test this simple egg shape instead of every triangle of the pet.
+  const hit = mesh(S(8), '#FFFFFF');
+  geometry.boundingBox!.getCenter(hit.position);
+  geometry.boundingBox!.getSize(hit.scale).multiplyScalar(0.5);
+  hit.visible = false;
+  r.root.add(hit);
   return r;
 }
-
 /** Four legs in the order front-left, front-right, back-left, back-right; each one bone with a paw. */
 function addLegs(r: PetRig, s: Sculpt, xs: number, zf: number, zb: number, hip: number, len: number, rad: number, color: string, paw: string) {
   for (const [x, z] of [[-xs, zf], [xs, zf], [-xs, zb], [xs, zb]]) {
@@ -118,7 +133,7 @@ function addLegs(r: PetRig, s: Sculpt, xs: number, zf: number, zb: number, hip: 
   }
 }
 
-export function buildRabbit(): PetRig {
+function buildRabbit(d: PetDetail): Promise<PetRig> {
   const r = newRig('rabbit', 0.9, 0.42);
   const s = new Sculpt();
   const W = '#FFFBF5', B = '#B98058', P = '#F6B5B5';
@@ -162,10 +177,10 @@ export function buildRabbit(): PetRig {
       .paint(ear, [0, 0.22, 0.04], [0.045, 0.24, 0.04], P, 0.35)
       .clear(ear, [0, 0.22, 0.04], [0.05, 0.25, 0.04]);
   }
-  return finish(r, s, 'fur');
+  return finish(r, s, 'fur', d);
 }
 
-export function buildCat(): PetRig {
+function buildCat(d: PetDetail): Promise<PetRig> {
   const r = newRig('cat', 0.95, 0.5);
   const s = new Sculpt();
   const O = '#F2A65A', D = '#D9803A', C = '#FFF1DC', P = '#F48FA0';
@@ -206,10 +221,10 @@ export function buildCat(): PetRig {
       .paint(ear, [0, 0.05, 0.04], [0.045, 0.09, 0.035], P, 0.4)
       .clear(ear, [0, 0.05, 0.045], [0.05, 0.1, 0.035]);
   }
-  return finish(r, s, 'fur');
+  return finish(r, s, 'fur', d);
 }
 
-export function buildDog(): PetRig {
+function buildDog(d: PetDetail): Promise<PetRig> {
   const r = newRig('dog', 1.0, 0.55);
   const s = new Sculpt();
   const G = '#E8B96A', C = '#FFF1DC', E = '#A8703E';
@@ -251,10 +266,10 @@ export function buildDog(): PetRig {
     r.ears.push(ear);
     s.ell(ear, [side * 0.04, -0.11, 0], [0.07, 0.15, 0.1], E, { k: 0.025, furLen: 0.9, rot: [0, 0, side * 0.2] });
   }
-  return finish(r, s, 'fur');
+  return finish(r, s, 'fur', d);
 }
 
-export function buildChick(): PetRig {
+function buildChick(d: PetDetail): Promise<PetRig> {
   // Stylised chick: one round feathered body with a pale belly, wings, a tail fan and a beak.
   const r = newRig('chick', 1.0, 0.36);
   const s = new Sculpt();
@@ -292,9 +307,11 @@ export function buildChick(): PetRig {
   const eL = eye([-0.1, 0.19, 0.235], 0.048), eR = eye([0.1, 0.19, 0.235], 0.048);
   h.add(eL, eR);
   r.eyes.push(eL, eR);
-  return finish(r, s, 'feather');
+  return finish(r, s, 'feather', d);
 }
-export const PET_BUILDERS: Record<string, () => PetRig> = { rabbit: buildRabbit, cat: buildCat, dog: buildDog, chick: buildChick };
+
+/** Each builder resolves once the pet's mesh is ready. */
+export const PET_BUILDERS: Record<string, (d: PetDetail) => Promise<PetRig>> = { rabbit: buildRabbit, cat: buildCat, dog: buildDog, chick: buildChick };
 
 // ---------------------------------------------------------------------------------------
 // Animation – cheap transform updates only (no skinning), so it runs well on old phones.

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { audio } from '../../audio/AudioEngine';
 import { sparkleTexture, sprite } from '../sprites';
+import { quality } from '../../quality';
 import { geo, mesh, toon } from '../toon';
 import { backyard } from './backyard';
 import { hitArea, rand, type Builder, type Environment } from './common';
@@ -80,18 +81,20 @@ function addAmbience(env: Environment, radius: number, home: string) {
   const cfg = AMBIENCE[home] ?? AMBIENCE.hutch;
   const tmpM = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
   let wind = 0;
+  let even = false;
+  let owed = 0;
   let t = rand(0, 10);
 
   // --- Grass tufts around the edge (one draw call), bending with the wind ---
   let grassUpdate = (_: number) => {};
   if (cfg.grass) {
-    const N = 46;
+    const N = quality.tier === 'high' ? 46 : quality.tier === 'mid' ? 26 : 16;
     const tufts = Array.from({ length: N }, (_, i) => {
       const a = (i / N) * Math.PI * 2 + rand(-0.06, 0.06);
       const r = radius * rand(0.62, 0.93);
       return { x: Math.cos(a) * r, z: Math.sin(a) * r, h: rand(0.05, 0.1), w: rand(0.018, 0.028), yaw: rand(0, Math.PI), ph: rand(0, 6) };
     });
-    const inst = new THREE.InstancedMesh(geo.cone(6), toon('#FFFFFF'), N * 3);
+    const inst = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 4, 1, true), toon('#FFFFFF'), N * 3);
     inst.raycast = () => undefined;
     for (let i = 0; i < N * 3; i++) inst.setColorAt(i, new THREE.Color(cfg.grass[i % cfg.grass.length]));
     env.group.add(inst);
@@ -112,7 +115,7 @@ function addAmbience(env: Environment, radius: number, home: string) {
   }
 
   // --- Drifting petals / leaves / feathers / dust motes ---
-  const D = cfg.driftKind === 'dust' ? 18 : 12;
+  const D = quality.tier === 'high' ? 14 : 8;
   const drift = new THREE.InstancedMesh(geo.sphere(6), toon('#FFFFFF', cfg.driftKind === 'dust' ? { opacity: 0.7 } : undefined), D);
   drift.raycast = () => undefined;
   const motes = Array.from({ length: D }, () => ({ x: rand(-radius, radius) * 0.8, y: rand(0.05, 1.1), z: rand(-radius, radius) * 0.8, ph: rand(0, 6), spin: rand(1, 3) }));
@@ -188,8 +191,13 @@ function addAmbience(env: Environment, radius: number, home: string) {
     update(dt);
     t += dt;
     wind = Math.max(0, wind - dt * 0.6);
-    grassUpdate(dt);
-    driftUpdate(dt);
+    // Grass and drifting bits move slowly: each is refreshed every other frame, in turn.
+    owed += dt;
+    if ((even = !even)) grassUpdate(dt);
+    else {
+      driftUpdate(owed);
+      owed = 0;
+    }
     bugUpdate(dt);
   };
   env.react = {

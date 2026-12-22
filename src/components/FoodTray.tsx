@@ -55,7 +55,7 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
 
 export function FoodTray({ animalId, selectedId, onSelect, disabled }: { animalId: string; selectedId?: string; onSelect: (id: string) => void; disabled?: boolean }) {
   return (
-    <div data-ui className={`pointer-events-auto rounded-t-[1.75rem] bg-white/85 pt-2.5 backdrop-blur safe-bottom ${disabled ? 'pointer-events-none opacity-50' : ''}`}>
+    <div data-ui className={`pointer-events-auto rounded-t-[1.75rem] bg-white/95 pt-2.5 safe-bottom ${disabled ? 'pointer-events-none opacity-50' : ''}`}>
       <div className="no-scrollbar flex gap-2.5 overflow-x-auto px-3 pt-1 pb-1">
         {foods.map((f) => (
           <TrayItem key={f.id} id={f.id} name={f.name} color={f.color} cls={getRule(animalId, f.id).class} selected={f.id === selectedId} onSelect={onSelect} />

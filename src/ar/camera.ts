@@ -1,8 +1,10 @@
+import { quality } from '../quality';
+
 /** Opens the back camera. Callers must call stopCamera() when done. */
 export async function startCamera(video: HTMLVideoElement): Promise<MediaStream> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
-    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: quality.camera.width }, height: { ideal: quality.camera.height }, frameRate: { ideal: 30, max: 30 } },
   });
   video.srcObject = stream;
   video.muted = true;

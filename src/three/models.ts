@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Animal, Food, ModelRef, PetMood } from '../game/types';
+import { quality } from '../quality';
 import { FOOD_BUILDERS, genericFood } from './foods';
 import { animatePet, PET_BUILDERS } from './pets';
 import { disposeObject, polishObject } from './toon';
@@ -114,7 +115,8 @@ async function glbPet(model: ModelRef): Promise<PetModel> {
   };
 }
 
-export async function createPetModel(animal: Animal): Promise<PetModel> {
+/** `small` = for a little card, where fewer fur layers look the same. */
+export async function createPetModel(animal: Animal, small = false): Promise<PetModel> {
   if (animal.model.glb) {
     try {
       return await glbPet(animal.model);
@@ -123,7 +125,7 @@ export async function createPetModel(animal: Animal): Promise<PetModel> {
     }
   }
   const build = PET_BUILDERS[animal.model.procedural ?? ''] ?? PET_BUILDERS.rabbit;
-  const rig = build();
+  const rig = await build({ small, shells: small ? quality.cardShells : quality.shells });
   return {
     root: rig.root,
     height: rig.height,
@@ -146,12 +148,12 @@ export async function createPetModel(animal: Animal): Promise<PetModel> {
  */
 async function smoothShading(scene: THREE.Object3D, url: string) {
   // Boxy packaging (milk carton, tin) should keep its corners.
-  if (/carton|can\.glb/.test(url)) return;
+  if (/carton|can\.glb/.test(url) || !quality.foodSmoothing) return;
   const { LoopSubdivision } = await import('three-subdivide');
   scene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || m.geometry.userData.smoothed) return;
-    const g = LoopSubdivision.modify(m.geometry, 2, { split: true, uvSmooth: false, preserveEdges: false, maxTriangles: 12000 });
+    const g = LoopSubdivision.modify(m.geometry, quality.foodSmoothing, { split: true, uvSmooth: false, preserveEdges: false, maxTriangles: 12000 });
     g.computeVertexNormals();
     g.userData.smoothed = true;
     m.geometry = g;

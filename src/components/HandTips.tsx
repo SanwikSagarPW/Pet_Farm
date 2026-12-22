@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { quality } from '../quality';
 
 /** Rotating tips that teach the hand tricks, one at a time. */
 export function HandTips({ pet }: { pet: string }) {
@@ -8,7 +9,8 @@ export function HandTips({ pet }: { pet: string }) {
     ['👍', 'Thumbs up for a twirl'],
     ['✌️', `Peace sign: ${pet} sits up and begs`],
     ['👉', 'Point – the butterfly comes to your finger'],
-    ['👏', 'Clap for a party'],
+    // Phones follow one hand (the other is holding the phone), so no clapping there.
+    ...(quality.vision.hands === 2 ? [['👏', 'Clap for a party']] : []),
     ['✊', 'Make a fist for nap time'],
   ];
   const [i, setI] = useState(0);
@@ -18,7 +20,7 @@ export function HandTips({ pet }: { pet: string }) {
   }, []);
   const [icon, text] = tips[i % tips.length];
   return (
-    <div key={i} className="pop-in pointer-events-none mx-auto mt-2 flex max-w-[92%] items-center gap-2 rounded-full bg-white/80 py-1 pr-4 pl-2 shadow-soft backdrop-blur">
+    <div key={i} className="pop-in pointer-events-none mx-auto mt-2 flex max-w-[92%] items-center gap-2 rounded-full bg-white/95 py-1 pr-4 pl-2 shadow-soft">
       <span className="grid size-8 place-items-center rounded-full bg-amber-100 text-lg" aria-hidden>
         {icon}
       </span>

@@ -364,11 +364,16 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
   // ----- Real-hand gestures: the pet (and its world) answer back -----
   useEffect(() => {
     const onGesture = (e: Event) => {
-      const { type } = (e as CustomEvent<GestureDetail>).detail;
+      const { type, x, y } = (e as CustomEvent<GestureDetail>).detail;
       if (!pet || !interactiveRef.current) return;
       const s = st.current;
       const fm = s.food.mode;
-      if (type === 'wave') env.react?.gust(1);
+      if (type === 'wave') {
+        // Stroking back and forth on the pet is petting (handled above), not waving hello.
+        setRay(x, y);
+        if (ray.intersectObject(petHolder.current, true).length > 0) return;
+        env.react?.gust(1);
+      }
       if (type === 'clap') env.react?.celebrate();
       // Never interrupt eating or a food being carried.
       if (!PLAYFUL.includes(s.act) || fm === 'drag' || fm === 'fly') return;

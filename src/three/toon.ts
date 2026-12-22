@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { perf, quality } from '../quality';
 
 /**
  * Shared, cached materials and geometries for all procedural models.
@@ -117,7 +119,7 @@ function quadRoundBox(r: number) {
 }
 
 export const geo = {
-  sphere: (seg = 20) => cached(`sphere${seg}`, () => quadSphere(Math.max(3, Math.round(seg * 0.6)))),
+  sphere: (seg = 20) => cached(`sphere${seg}`, () => quadSphere(Math.max(2, Math.round(seg * (quality.tier === 'high' ? 0.6 : 0.4))))),
   cylinder: (top = 1, seg = 16) => cached(`cyl${top}-${seg}`, () => quadCylinder(top, Math.max(2, Math.round(seg / 3)), 2)),
   cone: (seg = 16) => cached(`cone${seg}`, () => quadCylinder(0.04, Math.max(2, Math.round(seg / 3)), 4)),
   capsule: () => cached('capsule', () => quadCapsule(7)),
@@ -155,7 +157,6 @@ export function pivot(pos: [number, number, number] = [0, 0, 0], ...children: TH
 
 /** Shared clock for the fur sway; advanced by the pet animation. */
 export const furTime = { value: 0 };
-const SHELLS = 16;
 
 let softRamp: THREE.DataTexture | null = null;
 /** Softer 5-step toon ramp so small surface detail shades gently instead of in hard bands. */
@@ -177,69 +178,75 @@ const NOISE_GLSL = /* glsl */ `
     return mix(mix(mix(fHash(i), fHash(i + vec3(1, 0, 0)), f.x), mix(fHash(i + vec3(0, 1, 0)), fHash(i + vec3(1, 1, 0)), f.x), f.y),
                mix(mix(fHash(i + vec3(0, 0, 1)), fHash(i + vec3(1, 0, 1)), f.x), mix(fHash(i + vec3(0, 1, 1)), fHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
   }
-  float fFbm(vec3 p) {
-    float a = 0.5, s = 0.0;
-    for (int i = 0; i < 4; i++) { s += a * fNoise(p); p = p * 2.03 + 11.3; a *= 0.5; }
-    return s;
-  }
 `;
 
-/** Colour variation shared by every pet surface: big soft patches, mid mottling and fine grain. */
+/** Soft colour patches for foods. (Pets have theirs baked into the vertex colours, see petBake.ts.) */
 const VARIATION_GLSL = /* glsl */ `
-  vec3 petVariation(vec3 p, vec3 col) {
-    float big = fFbm(p * 4.5);
-    float mid = fFbm(p * 14.0 + 3.1);
-    float fine = fNoise(p * 70.0);
-    col *= (0.86 + 0.28 * big) * (0.94 + 0.12 * mid) * (0.96 + 0.08 * fine);
-    // Slight warm/cool hue drift so the coat isn't one flat colour.
-    col.r *= 0.97 + 0.06 * mid;
-    col.b *= 0.97 + 0.06 * (1.0 - big);
+  vec3 softVariation(vec3 p, vec3 col) {
+    float big = fNoise(p * 4.5), mid = fNoise(p * 14.0 + 3.1);
+    col *= (0.88 + 0.22 * big) * (0.95 + 0.1 * mid);
+    col.b *= 0.98 + 0.04 * (1.0 - big);
     return col;
   }
 `;
 
 let skinMat: THREE.Material | null = null;
-/** Base surface of a baked pet: vertex colours plus noise variation. */
+/** Base surface of a baked pet: everything is in the vertex colours. */
 export function petSkinMaterial() {
-  if (skinMat) return skinMat;
-  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: softGradient() });
-  mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPetPos;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPetPos = position;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vPetPos;\n${NOISE_GLSL}\n${VARIATION_GLSL}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = petVariation(vPetPos, diffuseColor.rgb);');
-  };
-  mat.customProgramCacheKey = () => 'pet-skin-v1';
-  mat.userData.shared = true;
-  skinMat = mat;
-  return mat;
-}
-
-const shellGeometries = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
-/** Same mesh drawn SHELLS times in one instanced draw call, each copy pushed a bit further out. */
-export function shellGeometry(g: THREE.BufferGeometry) {
-  let s = shellGeometries.get(g);
-  if (!s) {
-    s = new THREE.InstancedBufferGeometry();
-    s.index = g.index;
-    for (const [name, attr] of Object.entries(g.attributes)) s.setAttribute(name, attr);
-    s.setAttribute('aLayer', new THREE.InstancedBufferAttribute(Float32Array.from({ length: SHELLS }, (_, i) => (i + 1) / SHELLS), 1));
-    (s as THREE.InstancedBufferGeometry).instanceCount = SHELLS;
-    s.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.5, 0), 2);
-    s.userData.shared = true;
-    shellGeometries.set(g, s);
+  if (!skinMat) {
+    skinMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: softGradient() });
+    skinMat.userData.shared = true;
   }
-  return s;
+  return skinMat;
 }
 
-let furMat: THREE.Material | null = null;
-/** Fur shells for a baked pet. Length and coverage come from the mesh's aFurLen attribute. */
-export function furShellMaterial(length = 0.07) {
-  if (furMat) return furMat;
+const shellGeometries = new Map<string, { g: THREE.InstancedBufferGeometry; full: number }>();
+/** Outermost layer first, so the depth test skips the layers hidden underneath it. */
+function setLayers(g: THREE.InstancedBufferGeometry, full: number) {
+  const n = Math.max(2, Math.round(full * perf.fur));
+  const layers = g.getAttribute('aLayer') as THREE.InstancedBufferAttribute;
+  for (let i = 0; i < n; i++) layers.setX(i, (n - i) / n);
+  layers.needsUpdate = true;
+  g.instanceCount = n;
+}
+
+/** Same mesh drawn `count` times in one instanced draw call, each copy pushed a bit further out. */
+export function shellGeometry(g: THREE.BufferGeometry, count: number) {
+  const key = `${g.uuid}|${count}`;
+  let s = shellGeometries.get(key);
+  if (!s) {
+    const inst = new THREE.InstancedBufferGeometry();
+    inst.index = g.index;
+    // Only what the fur shader reads: fewer attributes to fetch for every layer.
+    for (const name of ['position', 'normal', 'color', 'aFurLen', 'skinIndex', 'skinWeight']) inst.setAttribute(name, g.attributes[name]);
+    inst.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(count), 1));
+    inst.boundingSphere = g.boundingSphere;
+    inst.boundingBox = g.boundingBox;
+    inst.userData.shared = true;
+    s = { g: inst, full: count };
+    setLayers(inst, count);
+    shellGeometries.set(key, s);
+  }
+  return s.g;
+}
+
+/** Applies perf.fur to every fur coat (called by the governor). */
+export function applyFurDetail() {
+  for (const { g, full } of shellGeometries.values()) setLayers(g, full);
+}
+const furMats = new Map<number, THREE.Material>();
+/**
+ * Fur shells for a baked pet. Length and coverage come from the mesh's aFurLen attribute.
+ * `density` = strands per unit; small pictures need fewer, thicker strands or they turn to grain.
+ */
+export function furShellMaterial(density = 115, length = 0.07) {
+  const hit = furMats.get(density);
+  if (hit) return hit;
   const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: softGradient() });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = furTime;
     sh.uniforms.uLen = { value: length };
+    sh.uniforms.uDensity = { value: density };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aLayer;\nattribute float aFurLen;\nvarying vec3 vFurPos;\nvarying float vLayer;\nvarying float vFurLen;\nuniform float uTime;\nuniform float uLen;')
       .replace(
@@ -254,12 +261,12 @@ export function furShellMaterial(length = 0.07) {
         transformed.y -= 0.5 * furL * aLayer * aLayer; // strands droop under their own weight`,
       );
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vFurPos;\nvarying float vLayer;\nvarying float vFurLen;\n${NOISE_GLSL}\n${VARIATION_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vFurPos;\nvarying float vLayer;\nvarying float vFurLen;\nuniform float uDensity;\n  float fHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }`)
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
         if (vFurLen < 0.06) discard;
-        vec3 fq = vFurPos * 115.0;
+        vec3 fq = vFurPos * uDensity;
         float fh = fHash(floor(fq));
         // Clumps: neighbouring strands share a length and a tone, like real fur.
         float ch = fHash(floor(vFurPos * 22.0) + 7.0);
@@ -267,12 +274,11 @@ export function furShellMaterial(length = 0.07) {
         // Round strands that thin out towards the tip.
         if (fh < 0.02 || length(fract(fq) - 0.5) > 0.85 * (1.0 - pow(vLayer, 1.9)) * (0.6 + 0.4 * fh)) discard;`,
       )
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = petVariation(vFurPos, diffuseColor.rgb);')
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.88, 1.1, vLayer) * (0.9 + 0.2 * fh) * (0.94 + 0.12 * ch);');
   };
-  mat.customProgramCacheKey = () => 'fur-shell-v4';
+  mat.customProgramCacheKey = () => 'fur-shell-v6';
   mat.userData.shared = true;
-  furMat = mat;
+  furMats.set(density, mat);
   return mat;
 }
 
@@ -324,7 +330,7 @@ const FEATHER_GLSL = /* glsl */ `
   }
 
   vec3 featherPerturb(vec3 surfPos, vec3 surfNorm, vec2 dHdxy, float faceDir) {
-    vec3 sx = normalize(dFdx(surfPos)), sy = normalize(dFdy(surfPos));
+    vec3 sx = normalize(dFdx(surfPos) + 1e-7), sy = normalize(dFdy(surfPos) + 1e-7);
     vec3 r1 = cross(sy, surfNorm), r2 = cross(surfNorm, sx);
     float det = dot(sx, r1) * faceDir;
     vec3 grad = sign(det) * (dHdxy.x * r1 + dHdxy.y * r2);
@@ -342,27 +348,33 @@ export function featherSkinMaterial() {
       .replace('#include <common>', '#include <common>\nattribute vec3 aFC;\nattribute vec3 aFR;\nattribute float aFeather;\nvarying vec3 vPetPos;\nvarying vec3 vFeatherDir;\nvarying vec3 vFScl;\nvarying float vFeather;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPetPos = position;\n  vFeatherDir = (position - aFC) / aFR;\n  vFScl = aFR;\n  vFeather = aFeather;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vPetPos;\n${NOISE_GLSL}\n${VARIATION_GLSL}\n${FEATHER_GLSL}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = petVariation(vPetPos, diffuseColor.rgb);')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vPetPos;\n${NOISE_GLSL}\n${FEATHER_GLSL}`)
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        if (vFeather > 0.5) {
+        float featherPx = length(fwidth(vPetPos));
+        vec4 f = vec4(0.0, 1.0, 1.0, 0.0);
+        float amt = 0.0;
+        if (vFeather > 0.5 && featherPx < 0.014) {
           vec3 d = normalize(vFeatherDir);
           float wob = fNoise(vPetPos * 45.0) - 0.5; // soft, fluffy feather outlines
-          vec4 f = featherAt(acos(clamp(d.y, -1.0, 1.0)) + wob * 0.025, atan(d.z, d.x) + wob * 0.04);
-          float amt = smoothstep(0.55, 0.9, vFeather) * smoothstep(0.1, 0.35, sqrt(max(0.0, 1.0 - d.y * d.y)));
-          // Noise mask: in some patches the feathers stand out clearly, in others they melt into soft down.
-          float vis = fFbm(vPetPos * 9.0 + 4.3) + 0.25 * fNoise(vPetPos * 26.0);
-          amt *= smoothstep(0.52, 0.6, vis);
-          normal = featherPerturb(-vViewPosition, normal, vec2(dFdx(f.x * amt), dFdy(f.x * amt)) * 0.35, faceDirection);
+          f = featherAt(acos(clamp(d.y, -1.0, 1.0)) + wob * 0.025, atan(d.z, d.x) + wob * 0.04);
+          amt = smoothstep(0.55, 0.9, vFeather) * smoothstep(0.1, 0.35, sqrt(max(0.0, 1.0 - d.y * d.y)));
+          // Fade out feathers that would be smaller than a pixel (small cards, far away).
+          amt *= 1.0 - smoothstep(0.005, 0.014, featherPx);
+        }
+        // Derivatives compare neighbouring pixels, so they must be taken outside the branch above.
+        float fHeight = f.x * amt;
+        vec2 slope = clamp(vec2(dFdx(fHeight), dFdy(fHeight)) * 0.35, -0.6, 0.6);
+        if (amt > 0.001) {
+          normal = featherPerturb(-vViewPosition, normal, slope, faceDirection);
           diffuseColor.rgb *= mix(1.0, f.y * f.z, amt);
-          float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.4);
+          float rim = pow(max(0.0, 1.0 - abs(dot(normal, normalize(vViewPosition)))), 2.4);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.12 + 0.05, rim * 0.5 * amt);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'feather-skin-v1';
+  mat.customProgramCacheKey = () => 'feather-skin-v4';
   mat.userData.shared = true;
   featherMat = mat;
   return mat;
@@ -390,10 +402,10 @@ function polishMaterial(src: THREE.Material, noiseScale: number) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vec3 np = position;\n#ifdef USE_INSTANCING\n  np = (instanceMatrix * vec4(position, 1.0)).xyz;\n#endif\n  vObjPos = np * uNS;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vObjPos;\n${NOISE_GLSL}\n${VARIATION_GLSL}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = petVariation(vObjPos, diffuseColor.rgb);')
-      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.rgb += pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0) * 0.14;');
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = softVariation(vObjPos, diffuseColor.rgb);')
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.rgb += pow(max(0.0, 1.0 - abs(dot(normal, normalize(vViewPosition)))), 3.0) * 0.14;');
   };
-  mat.customProgramCacheKey = () => 'polished-v1';
+  mat.customProgramCacheKey = () => 'polished-v2';
   mat.userData.shared = true;
   polished.set(key, mat);
   return mat;
@@ -439,6 +451,39 @@ export function blobShadow(size = 1, opacity = 0.28) {
   m.scale.setScalar(size / 2);
   m.renderOrder = -1;
   return m;
+}
+
+/**
+ * Merges everything inside a group that never moves on its own into one mesh with vertex
+ * colours: a fence of 40 planks becomes a single draw call.
+ */
+let mergedMat: THREE.Material | null = null;
+export function mergeStatic(root: THREE.Object3D) {
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert();
+  const parts: THREE.BufferGeometry[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
+    if (!m.isMesh) return;
+    const g = m.geometry.clone().applyMatrix4(toRoot.clone().multiply(m.matrixWorld));
+    g.deleteAttribute('uv');
+    const n = g.attributes.position.count;
+    const { r, g: gr, b } = m.material.color;
+    const colors = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) colors.set([r, gr, b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    parts.push(g);
+  });
+  const merged = mergeGeometries(parts);
+  parts.forEach((g) => g.dispose());
+  if (!merged) return root;
+  if (!mergedMat) {
+    mergedMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonGradient() });
+    mergedMat.userData.shared = true;
+  }
+  root.clear();
+  root.add(new THREE.Mesh(merged, mergedMat));
+  return root;
 }
 
 /** Dispose an object tree, skipping shared cached resources. */

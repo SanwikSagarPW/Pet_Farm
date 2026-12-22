@@ -7,9 +7,12 @@
  * The models run in a Web Worker (vision.worker.ts) on the GPU when possible, so the game never stutters.
  */
 
-// Our own copy first (works offline / behind CDN blocks, cached by the service worker), then the CDN.
+import { onFrame, ORDER } from '../frameLoop';
+import { perf, quality } from '../quality';
 import { pinchRatio, type P3 } from './gestures';
-import type { RawHand, VisionInit } from './visionCore';
+import type { RawHand, VisionInit, VisionResult } from './visionCore';
+
+// Our own copy first (works offline / behind CDN blocks, cached by the service worker), then the CDN.
 
 const WASM = [`${import.meta.env.BASE_URL}mediapipe`, 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm'];
 const SEG_MODEL = `${import.meta.env.BASE_URL}models/selfie_segmenter.tflite`;
@@ -39,34 +42,15 @@ interface HandTrack {
 // Smooth when still (no jitter), quick when moving (no lag). Units: reference pixels.
 const newTrack = (): HandTrack => ({ wx: 0, wy: 0, side: '', pinch: NaN, f: Array.from({ length: 42 }, () => new OneEuro(1.0, 0.012)), raw: null });
 
-export interface VisionProfile {
-  tier: 'low' | 'mid' | 'high';
-  /** Long side of the frames sent to the models, in px. */
-  frameSize: number;
-  /** Fastest analysis rate (ms between frames). */
-  minInterval: number;
-  /** Update the person mask every Nth frame (hands every frame). */
-  segEvery: number;
-  /** Person segmentation at all (skipped on the weakest devices: hands still work). */
-  segment: boolean;
+/** Any device that can run WebAssembly can play with real hands; `quality.vision` sets how hard it works. */
+export const visionAllowed = () => typeof WebAssembly === 'object' && typeof createImageBitmap === 'function';
+
+/** Which models to run on a camera frame. */
+interface Plan {
+  hands: boolean;
+  seg: boolean;
 }
-
-/**
- * Picks how hard the vision can work on this device. Every device that can run WebAssembly
- * gets real-hand play; weaker ones analyse smaller frames less often and may skip the person mask.
- */
-export function visionProfile(): VisionProfile | null {
-  if (typeof WebAssembly !== 'object' || typeof createImageBitmap !== 'function') return null;
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const cores = nav.hardwareConcurrency ?? 4, mem = nav.deviceMemory ?? 4;
-  if (cores <= 2 || mem <= 1) return { tier: 'low', frameSize: 320, minInterval: 80, segEvery: 3, segment: false };
-  if (cores <= 4 || mem <= 2) return { tier: 'mid', frameSize: 480, minInterval: 50, segEvery: 2, segment: true };
-  return { tier: 'high', frameSize: 640, minInterval: 33, segEvery: 1, segment: true };
-}
-
-export const visionAllowed = () => visionProfile() !== null;
-
-type Backend = { post(image: ImageBitmap | ImageData, seg: boolean): void; close(): void };
+type Backend = (image: ImageBitmap | ImageData, plan: Plan) => void;
 
 // Finger bones (landmark index pairs) and the palm outline, used to paint an exact hand mask.
 const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [0, 17], [17, 18], [18, 19], [19, 20], [5, 9], [9, 13], [13, 17]];
@@ -90,8 +74,6 @@ class OneEuro {
   }
 }
 
-type WorkerResult = { type: 'result'; w: number; h: number; hands: RawHand[]; mask: Uint8Array | null; mw: number; mh: number; timings: { hands: number; seg: number } };
-
 class Vision {
   /** Alpha = how much the real world (people, hands) should cover the 3D scene. Image space. */
   readonly mask = document.createElement('canvas');
@@ -101,38 +83,40 @@ class Vision {
   readonly uvOffset = [0, 0];
   hands: TrackedHand[] = [];
   running = false;
+  /** A person or hand is in view, so there is something to cut out. */
+  covering = false;
   /** Last frame cost in ms, measured inside the worker – for tuning. */
   readonly timings = { hands: 0, seg: 0, mask: 0 };
 
   private backend: Backend | null = null;
   /** True when the models run on the main thread (browsers without module workers). */
   mainThread = false;
-  readonly profile: VisionProfile = visionProfile() ?? { tier: 'low', frameSize: 256, minInterval: 80, segEvery: 3, segment: false };
-  /** Adaptive pacing: measured cost per frame and current mask cadence. */
-  private costMs = 0;
-  private segEvery = 1;
-  private frameNo = 0;
+  /** Typical cost of each model in ms, so slow devices are never flooded with frames. */
+  private readonly cost = { hands: 0, seg: 0 };
+  private readonly runs = { hands: 0, seg: 0 };
+  private readonly lastRun = { hands: 0, seg: 0 };
+  private person = false;
   private segReady = false;
-  private results = 0;
-  /** Which processor each model runs on, e.g. 'hands:GPU seg:GPU' (for tuning). */
+  private frameNo = 0;  /** Which processor each model runs on, e.g. 'hands:GPU seg:GPU' (for tuning). */
   delegates = '';
   private video: HTMLVideoElement | null = null;
   private xr = false;
-  private raf = 0;
+  private stopLoop: (() => void) | null = null;
+  /** Where the picture is on screen (measured once per analysed frame). */
+  private view = { left: 0, top: 0, width: 1, height: 1 };
+  private pending: Plan | null = null;
   private lastVideoTime = -1;
   private segImg: ImageData | null = null;
   private handNorm: { x: number; y: number }[][] = [];
   private tracks: HandTrack[] = [];
   private lostAt = 0;
   private lastResultAt = 0;
-  private lastFrameAt = 0;
   private busy = false;
   private loading: Promise<void> | null = null;
 
   /** Resolves once the models are loaded (once). Rejects if this device can't run them. */
   load() {
-    this.segEvery = this.profile.segEvery;
-    const init = { wasm: WASM.map((u) => new URL(u, location.href).href), segModel: new URL(SEG_MODEL, location.href).href, handModel: new URL(HAND_MODEL, location.href).href, segment: this.profile.segment };
+    const init: VisionInit = { wasm: WASM.map((u) => new URL(u, location.href).href), segModel: new URL(SEG_MODEL, location.href).href, handModel: new URL(HAND_MODEL, location.href).href, segment: quality.vision.personMs > 0, hands: quality.vision.hands };
     this.loading ??= this.loadWorker(init).catch((e) => {
       console.info('Vision worker unavailable, running on the main thread', e);
       return this.loadMain(init);
@@ -154,11 +138,8 @@ class Vision {
         if (m.type === 'ready') {
           this.segReady = !!m.seg;
           this.delegates = m.delegates ?? '';
-          w.onmessage = (ev: MessageEvent<WorkerResult>) => this.onResult(ev.data);
-          this.backend = {
-            post: (image, seg) => w.postMessage({ type: 'frame', image, seg }, image instanceof ImageData ? [image.data.buffer] : [image]),
-            close: () => w.terminate(),
-          };
+          w.onmessage = (ev: MessageEvent<VisionResult>) => this.onResult(ev.data);
+          this.backend = (image, plan) => w.postMessage({ type: 'frame', image, ...plan }, image instanceof ImageData ? [image.data.buffer] : [image]);
           resolve();
         } else if (m.type === 'error') {
           w.terminate();
@@ -177,39 +158,53 @@ class Vision {
   private async loadMain(init: VisionInit) {
     const { createVisionCore } = await import('./visionCore');
     const core = createVisionCore();
-    await core.init({ ...init, segment: init.segment && this.profile.tier === 'high' });
+    // Everything shares one thread here, so only a fast computer also gets the person mask.
+    await core.init({ ...init, hands: 1, segment: init.segment && quality.tier === 'high' });
     this.mainThread = true;
     this.segReady = core.hasSeg();
     this.delegates = core.delegates();
-    this.backend = {
-      post: (image, seg) =>
-        // Next task, so the frame that asked for it can finish drawing first.
-        setTimeout(() => {
-          try {
-            const r = core.process(image, seg);
-            this.onResult({ type: 'result', ...r });
-          } catch {
-            this.busy = false;
-          } finally {
-            if ('close' in image) image.close();
-          }
-        }),
-      close: () => undefined,
+    this.backend = async (image, plan) => {
+      // Let the frame that asked for this finish drawing first.
+      await new Promise((r) => setTimeout(r));
+      try {
+        this.onResult(core.process(image, plan.hands, plan.seg));
+      } catch {
+        this.busy = false;
+      } finally {
+        if ('close' in image) image.close();
+      }
     };
   }
 
-  /** Time between analysed frames: the device's limit, slowed down further if frames are expensive. */
-  private interval() {
-    return Math.max(this.profile.minInterval, this.costMs * (this.mainThread ? 4 : 1.15));
+  /**
+   * Decides what is worth analysing right now, or null for nothing. With no hand in view the
+   * tracker only glances now and then; with nobody in view the person mask almost stops. On
+   * phones the two models never share a frame, which keeps the GPU load even.
+   */
+  private plan(now: number): Plan | null {
+    if (this.busy) return null;
+    const v = quality.vision;
+    const slow = perf.visionSlowdown * (this.mainThread ? 2 : 1);
+    const following = now - this.lostAt < 1200;
+    const handGap = Math.max((following ? v.handMs : v.idleMs) * slow, this.cost.hands * 1.4);
+    const segGap = Math.max((this.person ? v.personMs : 500) * slow, this.cost.seg * 1.4);
+    // How overdue each model is (1 = due now).
+    const h = (now - this.lastRun.hands) / handGap, s = this.segReady ? (now - this.lastRun.seg) / segGap : 0;
+    if (h < 1 && s < 1) return null;
+    if (h >= 1 && s >= 1 && v.together) return { hands: true, seg: true };
+    return h >= s ? { hands: true, seg: false } : { hands: false, seg: true };
   }
 
-  private send(image: ImageBitmap | ImageData) {
+  private send(image: ImageBitmap | ImageData, plan: Plan) {
     this.frameNo++;
-    const seg = this.segReady && this.frameNo % this.segEvery === 0;
-    this.lastFrameAt = performance.now();
-    this.backend!.post(image, seg);
+    this.backend!(image, plan);
   }
 
+  private start(plan: Plan, now: number) {
+    this.busy = true;
+    if (plan.hands) this.lastRun.hands = now;
+    if (plan.seg) this.lastRun.seg = now;
+  }
   /** The camera <video> in camera / floor modes (used to sharpen the mask edges), else null. */
   get guide() {
     return this.video;
@@ -222,29 +217,33 @@ class Vision {
     this.video = video;
     this.xr = false;
     this.running = true;
-    let resizeOk = true;
-    const loop = () => {
-      if (!this.running) return;
-      this.raf = requestAnimationFrame(loop);
-      if (this.busy || document.hidden || video.readyState < 2 || video.currentTime === this.lastVideoTime) return;
-      if (performance.now() - this.lastFrameAt < this.interval()) return;
+    this.stopLoop = onFrame(ORDER.vision, (now) => {
+      if (video.readyState < 2 || video.currentTime === this.lastVideoTime) return;
+      const plan = this.plan(now);
+      if (!plan) return;
       this.lastVideoTime = video.currentTime;
       this.updateVideoMapping(video);
-      this.busy = true;
-      // Scaled frames: much less to copy than full HD, yet big enough for the hand model to see fingers clearly.
-      const s = Math.min(1, this.profile.frameSize / Math.max(video.videoWidth, video.videoHeight));
-      const opts: ImageBitmapOptions = { resizeWidth: Math.round(video.videoWidth * s), resizeHeight: Math.round(video.videoHeight * s), resizeQuality: 'low' };
-      (resizeOk ? createImageBitmap(video, opts) : createImageBitmap(video))
-        .catch(() => {
-          resizeOk = false;
-          return createImageBitmap(video);
-        })
-        .then((bmp) => (this.running && this.backend ? this.send(bmp) : (bmp.close(), (this.busy = false))))
-        .catch(() => (this.busy = false));
-    };
-    loop();
+      this.start(plan, now);
+      void this.grab(video, plan);
+    });
   }
 
+  private resizeOk = true;
+  /** Copies a scaled-down camera frame: far less to move than full HD, still big enough to see fingers. */
+  private async grab(video: HTMLVideoElement, plan: Plan) {
+    try {
+      const s = Math.min(1, quality.vision.frameSize / Math.max(video.videoWidth, video.videoHeight));
+      const small: ImageBitmapOptions = { resizeWidth: Math.round(video.videoWidth * s), resizeHeight: Math.round(video.videoHeight * s), resizeQuality: 'low' };
+      let bmp: ImageBitmap | null = null;
+      if (this.resizeOk) bmp = await createImageBitmap(video, small).catch(() => ((this.resizeOk = false), null));
+      bmp ??= await createImageBitmap(video);
+      if (this.running && this.backend) return this.send(bmp, plan);
+      bmp.close();
+    } catch {
+      /* the camera is changing or closing: just try the next frame */
+    }
+    this.busy = false;
+  }
   /** WebXR mode: frames are pushed from the XR camera image (see WebXRRig). */
   async startXR() {
     await this.load();
@@ -257,22 +256,26 @@ class Vision {
 
   /** Width of the frames the XR rig should read back. */
   get frameSize() {
-    return this.profile.frameSize;
+    return quality.vision.frameSize;
   }
 
   /** True when the XR rig should read back a new camera frame (paced to the device, never queued up). */
   wantsFrame() {
-    return this.running && this.xr && !this.busy && performance.now() - this.lastFrameAt > this.interval();
+    this.pending = this.running && this.xr ? this.plan(performance.now()) : null;
+    return this.pending !== null;
   }
 
   pushImage(img: ImageData) {
-    if (!this.running || !this.xr || !this.backend) return;
-    this.busy = true;
-    this.send(img);
+    if (!this.running || !this.pending || !this.backend) return;
+    this.view = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    this.start(this.pending, performance.now());
+    this.send(img, this.pending);
   }
   stop() {
     this.running = false;
-    cancelAnimationFrame(this.raf);
+    this.stopLoop?.();
+    this.stopLoop = null;
+    this.person = this.covering = false;
     this.video = null;
     this.busy = false;
     this.hands = [];
@@ -288,7 +291,7 @@ class Vision {
 
   /** The video is shown with object-fit: cover, so work out which part of it is on screen. */
   private updateVideoMapping(video: HTMLVideoElement) {
-    const r = video.getBoundingClientRect();
+    const r = (this.view = video.getBoundingClientRect());
     const s = Math.max(r.width / video.videoWidth, r.height / video.videoHeight);
     const dw = video.videoWidth * s, dh = video.videoHeight * s;
     const ox = (r.width - dw) / 2, oy = (r.height - dh) / 2;
@@ -300,31 +303,33 @@ class Vision {
 
   /** Image-normalised point → CSS pixels on screen. */
   private toScreen(nx: number, ny: number) {
-    const W = this.video ? this.video.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    const W = this.view;
     const sx = (nx - this.uvOffset[0]) / this.uvScale[0];
     const sy = (ny - this.uvOffset[1]) / this.uvScale[1];
     return { x: W.left + sx * W.width, y: W.top + sy * W.height };
   }
 
-  private onResult(r: WorkerResult) {
+  private learnCost(model: 'hands' | 'seg', ms: number) {
+    this.timings[model] = ms;
+    // The first runs include one-off GPU warm-up: don't let them slow the pacing down.
+    if (++this.runs[model] <= 3) return;
+    const c = Math.min(ms, 200);
+    this.cost[model] = this.cost[model] ? this.cost[model] * 0.85 + c * 0.15 : c;
+  }
+
+  private onResult(r: VisionResult) {
     this.busy = false;
     if (!this.running) return;
-    this.timings.hands = r.timings.hands;
-    if (r.timings.seg) {
-      this.timings.seg = r.timings.seg;
-      // Over budget? Update the mask less often (hands stay fast). Comfortably fast again? Back to normal.
-      const total = r.timings.hands + r.timings.seg;
-      if (total > 70) this.segEvery = Math.min(3, this.segEvery + 1);
-      else if (total < 45) this.segEvery = Math.max(this.profile.segEvery, this.segEvery - 1);
-    }
-    const cost = r.timings.hands + (r.timings.seg ? r.timings.seg / this.segEvery : 0);
-    // The first frames include one-off GPU warm-up: don't let them slow the pacing down.
-    if (++this.results > 3) this.costMs = this.costMs ? this.costMs * 0.85 + Math.min(cost, 150) * 0.15 : Math.min(cost, 150);
     const now = performance.now();
-    const dt = Math.min(0.2, Math.max(1 / 120, (now - (this.lastResultAt || now - 33)) / 1000));
-    this.lastResultAt = now;
-    this.updateHands(r.hands, r.w, r.h, dt, now);
+    if (r.hands) {
+      this.learnCost('hands', r.timings.hands);
+      const dt = Math.min(0.2, Math.max(1 / 120, (now - (this.lastResultAt || now - 33)) / 1000));
+      this.lastResultAt = now;
+      this.updateHands(r.hands, r.w, r.h, dt, now);
+    }
     if (r.mask) {
+      this.learnCost('seg', r.timings.seg);
+      this.person = r.person;
       if (!this.segImg || this.segImg.width !== r.mw || this.segImg.height !== r.mh) {
         this.segImg = new ImageData(r.mw, r.mh);
         this.segImg.data.fill(255);
@@ -332,11 +337,13 @@ class Vision {
       const d = this.segImg.data;
       for (let i = 0; i < r.mask.length; i++) d[i * 4 + 3] = r.mask[i];
     }
+    const before = this.covering;
+    this.covering = this.person || this.handNorm.length > 0;
+    if (!this.covering && !before) return; // still nobody there: nothing to redraw
     const m0 = performance.now();
     this.composeMask();
     this.timings.mask = performance.now() - m0;
   }
-
   private updateHands(raw: RawHand[], w: number, h: number, dt: number, now: number) {
     // Hands below this confidence are usually a glimpse of something hand-like: ignore them.
     raw = raw.filter((r) => r.score > 0.5);
@@ -406,7 +413,7 @@ class Vision {
       this.mask.height = mh;
     }
     const ctx = this.mask.getContext('2d')!;
-    if (img) ctx.putImageData(img, 0, 0);
+    if (img && this.person) ctx.putImageData(img, 0, 0);
     else ctx.clearRect(0, 0, mw, mh);
     ctx.fillStyle = ctx.strokeStyle = '#fff';
     ctx.lineCap = ctx.lineJoin = 'round';

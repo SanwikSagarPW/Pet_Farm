@@ -105,12 +105,16 @@ scripts/      validate-content.mjs
 
 ## Performance notes
 
-- Each pet is ONE continuous skinned mesh: soft shapes are blended into a signed-distance field and polygonised with Surface Nets (quads split into triangles) in src/three/petSculpt.ts, with baked vertex colours, skin weights and fur/feather masks, plus noise colour variation and shell fur / shader feathers; foods use CC0 Kenney Food Kit GLBs (public/models/food) with procedural fallbacks; icons and buttons are CC0 Kenney assets (public/assets).
-- Repeated parts (grains, seeds, flowers, straw) use `InstancedMesh`.
-- No real-time shadows (blob shadows instead), no post-processing.
-- Food/pet card images are rendered once by a single temporary WebGL context, then shown as `<img>`.
-- Screens and GLB loaders are code-split; audio is small mono MP3s decoded on first tap.
-- Camera, motion sensors and WebXR sessions are always stopped when leaving AR or the screen.
+Phones come first: all workload settings live in `src/quality.ts`.
+
+- **Device tiers:** `low`, `mid` and `high` set pixel ratio, mesh detail, fur layers, camera size and vision rate. Phones and tablets never get `high`, whatever their specs say. Add `?quality=low` (or `mid`, `high`) to the address to test a tier.
+- **Governor** (`src/three/PerfGovernor.tsx`): if frames keep arriving late, it lowers resolution, then fur layers and edge sharpening, then settles on a steady 30 fps. It never steps back up, so the picture doesn't flicker between settings.
+- **One loop** (`src/frameLoop.ts`): vision, gestures, cursor, 3D and cards share a single `requestAnimationFrame` loop in a fixed order, capped at 60 fps. In WebXR the AR clock drives it.
+- **Pets:** meshes are built in a Web Worker (`petBake.worker.ts`). Colour noise is baked into the vertices, fur is one instanced draw call with the outer layers first, and touches test a simple egg shape instead of every triangle.
+- **Scenery:** houses and fences are merged into one draw call each (`mergeStatic`).
+- **Cards** (`src/three/liveViews.ts`): each 3D card has its own small canvas, loads only when visible and is redrawn only when it moves. During AR on phones the cards hold still.
+- **Vision:** the hand tracker only glances a few times a second until a hand appears, the person mask almost stops when nobody is in view, and on phones the two models never run on the same camera frame. Phones follow one hand, so the clap gesture is for computers.
+- **Also:** no real-time shadows (soft blob shadows instead) and no post-processing; repeated parts use `InstancedMesh`; screens and GLB loaders are code-split; the camera, sensors and XR sessions always stop when leaving AR. Foods are CC0 Kenney Food Kit GLBs with built-in fallbacks.
 
 ## Browser support
 
@@ -152,11 +156,11 @@ A service worker (`public/sw.js`) caches the game after the first visit. Heavy f
 All vision runs on the device using MediaPipe (Apache-2.0): a selfie segmenter and a hand landmarker (21 points per hand). Nothing is recorded or sent anywhere.
 
 - **Works everywhere:** the models (`public/models`) and the WASM runtime (copied from `node_modules` into `mediapipe/` at build time) come from the game's own site, with the CDN as a backup. The service worker keeps them, so hands work offline and behind CDN blocks. On good connections they are stored in the background after the first visit. On slow ones they load when AR starts ("Getting hand magic ready…", touch works meanwhile), and loading retries when the connection comes back.
-- **Every device:** the models run in a Web Worker (`vision.worker.ts`). On browsers without module workers the same code (`visionCore.ts`) runs on the main thread at a gentler rate. Devices get a tier (`visionProfile()`): frame size 256–384 px, frame rate and how often the person mask updates. Pacing then adapts to the measured cost, and the weakest devices skip the person mask but keep hands. GPU is used when possible, with CPU fallback per model.
+- **Every device:** the models run in a Web Worker (`vision.worker.ts`). On browsers without module workers the same code (`visionCore.ts`) runs on the main thread at a gentler rate. How hard they work depends on the device tier (see Performance notes); the weakest devices skip the person mask but keep hands. GPU is used when possible, with CPU fallback per model.
 
 - **Occlusion and edges:** the person mask is smoothed over time (and follows fast moves without trails), then combined with an exact hand shape drawn from the hand landmarks. It is applied inside the 3D render (`src/three/Occluder.tsx`) with joint bilateral upsampling guided by the full-resolution camera picture, so the cut-out snaps to the real outline of hair, shoulders and fingers. Pixels away from any edge skip the filter.
 - **Play with real hands** (`src/ar/handInput.ts`): pinch your thumb and index finger to press. Pinch a food in the basket, move it to the bowl and let go to feed. Pinch-tap props, buttons and quiz answers. Wave an open hand over the pet to pet it. An on-screen ring follows your fingertips.
-- **Accurate fingers:** the hand model sees frames up to 640 px. Each hand keeps its own track and smoothing filter, matched by position and left/right, so two hands never swap. A One Euro filter is tuned to stay still without jitter and keep up with fast moves without lag. Pinch and finger shapes use MediaPipe's 3D world landmarks: joint angles and true 3D distances, so tilting or turning the hand doesn't change them. Pinch thresholds were tuned on real hands (pinched ≈ 0.1–0.15, open ≥ 0.5).
+- **Accurate fingers:** the hand model sees frames up to 640 px (480 px on phones). Each hand keeps its own track and smoothing filter, matched by position and left/right, so two hands never swap. A One Euro filter is tuned to stay still without jitter and keep up with fast moves without lag. Pinch and finger shapes use MediaPipe's 3D world landmarks: joint angles and true 3D distances, so tilting or turning the hand doesn't change them. Pinch thresholds were tuned on real hands (pinched ≈ 0.1–0.15, open ≥ 0.5).
 - **Hand tricks** (`src/ar/gestures.ts` recognises the hand shape, `handInput.ts` the motion):
   - Hold a flat open hand still: the pet hops onto your palm and rides along. Close your hand or take it away and it hops back down.
   - Wave: the pet waves back, and a gust of wind blows through its world.

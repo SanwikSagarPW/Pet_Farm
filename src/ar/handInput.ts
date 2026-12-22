@@ -9,6 +9,7 @@
  *    so the pet can hop onto an open palm, follow a pointing finger, do tricks, nap, etc.
  */
 import { classifyHand, dist, fingerBend, type HandShape } from './gestures';
+import { onFrame, ORDER } from '../frameLoop';
 import { vision, type TrackedHand } from './vision';
 
 /** Pointer id used for real-hand input, so UI can tell a pinch from a finger touch. */
@@ -67,7 +68,6 @@ function fire(type: string, x: number, y: number, target?: Element | null) {
 }
 
 export function startHandInput() {
-  let raf = 0;
   let pinching = false;
   let downEl: Element | null = null;
   let downAt = { x: 0, y: 0, t: 0 };
@@ -108,7 +108,6 @@ export function startHandInput() {
   };
 
   const loop = () => {
-    raf = requestAnimationFrame(loop);
     const now = performance.now();
     const dt = Math.min(0.1, Math.max(1e-3, (now - prevT) / 1000));
     prevT = now;
@@ -230,10 +229,10 @@ export function startHandInput() {
     }
     last = { x: cx, y: cy, t: now };
   };
-  loop();
+  const stop = onFrame(ORDER.hands, loop);
 
   return () => {
-    cancelAnimationFrame(raf);
+    stop();
     if (pinching) release(cx, cy);
     handCursor.visible = false;
     handState.present = false;

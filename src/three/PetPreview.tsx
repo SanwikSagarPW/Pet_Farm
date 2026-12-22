@@ -3,8 +3,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { audio } from '../audio/AudioEngine';
 import type { Animal, PetMood } from '../game/types';
+import { perf } from '../quality';
 import { Lights } from './Environment';
 import { createPetModel, setModelRenderer, type PetModel } from './models';
+import { PerfGovernor } from './PerfGovernor';
 import { useContextRecovery } from './useContextRecovery';
 import { heartTexture, sprite } from './sprites';
 import { blobShadow, geo, toon } from './toon';
@@ -98,7 +100,8 @@ export function PetPreview({ animal, mood, cheer, className }: { animal: Animal;
         audio.petSound(animal.sound);
       }}
     >
-      <Canvas flat key={canvasKey} onCreated={onCreated} dpr={[1, 1.75]} camera={{ fov: 32, near: 0.05, far: 30 }} gl={{ alpha: true, antialias: true, powerPreference: 'low-power' }} frameloop="always">
+      <Canvas flat key={canvasKey} onCreated={onCreated} dpr={perf.dpr} camera={{ fov: 32, near: 0.05, far: 30 }} gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }} frameloop="never">
+        <PerfGovernor />
         <Lights />
         <Pet key={animal.id} animal={animal} mood={mood} cheer={cheer} tickledAt={tickledAt} />
       </Canvas>

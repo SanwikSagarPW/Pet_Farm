@@ -39,11 +39,6 @@ body,
   height: 100dvh;
 }
 
-/* Older Safari needs the prefixed form of backdrop blur. */
-.backdrop-blur {
-  -webkit-backdrop-filter: blur(8px);
-}
-
 body {
   background: var(--color-cream);
   color: var(--color-bark);

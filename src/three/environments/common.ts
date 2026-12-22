@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { geo, mesh, toon } from '../toon';
+import { geo, mergeStatic, mesh, toon } from '../toon';
 
 /** A thing in the pet's world that reacts when tapped. */
 export interface Prop {
@@ -77,7 +77,7 @@ export function house(opts: { wall: string; roof: string; trim: string; size: nu
   if (style === 'kennel') g.add(mesh(geo.roundBox(), '#FFFFFF', [0, h + 0.04 + s * 0.08, d / 2 + 0.01], [s * 0.36, s * 0.09, 0.02]));
   if (style === 'cathouse') g.add(mesh(geo.cylinder(1, 20), '#F18C7B', [0, 0.05, d / 2 + 0.1], [s * 0.24, 0.04, s * 0.2]));
   for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) g.add(mesh(geo.box(), '#A47551', [x * w * 0.4, 0.02, z * d * 0.38], [0.04, 0.04, 0.04]));
-  return g;
+  return mergeStatic(g);
 }
 
 export function fence(radius: number, from: number, to: number, posts: number, color = '#FFF1DA', rail = '#F3E3C3') {
@@ -95,7 +95,7 @@ export function fence(radius: number, from: number, to: number, posts: number, c
     const yaw = Math.atan2(b.x - a.x, b.z - a.z) + Math.PI / 2;
     for (const y of [0.09, 0.19]) g.add(mesh(geo.box(), rail, [mid.x, y, mid.z], [a.distanceTo(b), 0.03, 0.025], [0, yaw, 0]));
   }
-  return g;
+  return mergeStatic(g);
 }
 
 /** Invisible, generously sized tap target so small hands can hit small props. */

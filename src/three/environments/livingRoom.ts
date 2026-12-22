@@ -12,7 +12,7 @@ export const livingRoom: Builder = ({ radius, accent }) => {
 
   group.add(...ground(radius, '#E3B98A', '#B98058'));
   // Floorboards and a round rug
-  for (let i = -3; i <= 3; i++) group.add(mesh(geo.box(), '#D2A577', [i * radius * 0.28, 0.002, 0], [0.012, 0.004, radius * 1.9]));
+  for (let i = -3; i <= 3; i++) group.add(mesh(geo.box(), '#D2A577', [i * radius * 0.28, 0.002, 0], [0.012, 0.004, radius * 1.96 * Math.sqrt(1 - (i * 0.28) ** 2)]));
   group.add(mesh(geo.cylinder(1, 40), '#F18C7B', [0.05, 0.004, 0.25], [radius * 0.62, 0.012, radius * 0.5]), mesh(geo.cylinder(1, 40), '#FFF1DC', [0.05, 0.012, 0.25], [radius * 0.48, 0.012, radius * 0.38]));
   // Warm window light on the floor
   const light = mesh(geo.cylinder(1, 24), '#FFF3B8', [radius * 0.3, 0.018, -radius * 0.2], [0.3, 0.004, 0.2]);

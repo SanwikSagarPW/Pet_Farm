@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { quality } from '../quality';
 
 /**
  * WebXR immersive-ar session with multi-point hit testing and (optional) anchors, DOM
@@ -27,12 +28,14 @@ export async function startWebXR(gl: THREE.WebGLRenderer, overlay: HTMLElement):
   if (!navigator.xr) throw new Error('WebXR not available');
   const session = await navigator.xr.requestSession('immersive-ar', {
     requiredFeatures: ['hit-test'],
-    optionalFeatures: ['dom-overlay', 'anchors', 'light-estimation', 'depth-sensing', 'camera-access'],
+    // Depth sensing is a heavy extra for ARCore, so the weakest phones go without.
+    optionalFeatures: ['dom-overlay', 'anchors', 'camera-access', ...(quality.tier === 'low' ? [] : ['depth-sensing'])],
     depthSensing: { usagePreference: ['gpu-optimized', 'cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] },
     domOverlay: { root: overlay },
   } as XRSessionInit);
   gl.xr.enabled = true;
   gl.xr.setReferenceSpaceType('local');
+  gl.xr.setFramebufferScaleFactor(quality.xrScale);
   await gl.xr.setSession(session);
 
   const hitSources: XRHitTestSource[] = [];
