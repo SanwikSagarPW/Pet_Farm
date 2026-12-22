@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyHand } from './gestures';
+import { classifyHand, pinchRatio, type P3 } from './gestures';
 
 /** Synthetic upright hand (wrist at the bottom), in px. */
 function hand(fingers: [boolean, boolean, boolean, boolean], thumb: 'tucked' | 'out' | 'up') {
@@ -32,5 +32,53 @@ describe('classifyHand', () => {
 
   it('does not mistake a sideways thumb on a closed hand for a thumbs up', () => {
     expect(hand([false, false, false, false], 'out')).toBe('fist');
+  });
+});
+
+/** Synthetic 3D hand in metres: fingers point +y, palm faces +z; curled fingers fold towards the palm. */
+function hand3d(fingers: [boolean, boolean, boolean, boolean], thumb: 'tucked' | 'out', tilt = 0) {
+  const w: P3[] = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+  w[1] = { x: -0.025, y: 0.02, z: 0.01 };
+  w[2] = { x: -0.04, y: 0.04, z: 0.015 };
+  w[3] = { x: -0.055, y: 0.06, z: 0.02 };
+  w[4] = thumb === 'out' ? { x: -0.07, y: 0.08, z: 0.025 } : { x: -0.01, y: 0.075, z: 0.04 };
+  [-0.025, -0.008, 0.008, 0.024].forEach((x, f) => {
+    const b = 5 + f * 4;
+    w[b] = { x, y: 0.09, z: 0 };
+    if (fingers[f]) [1, 2, 3].forEach((k) => (w[b + k] = { x, y: 0.09 + k * 0.025, z: 0 }));
+    else {
+      w[b + 1] = { x, y: 0.11, z: 0.02 };
+      w[b + 2] = { x, y: 0.095, z: 0.04 };
+      w[b + 3] = { x, y: 0.075, z: 0.035 };
+    }
+  });
+  // Tilt the whole hand towards the camera (rotate around x).
+  const c = Math.cos(tilt), s = Math.sin(tilt);
+  return w.map((p) => ({ x: p.x, y: p.y * c - p.z * s, z: p.y * s + p.z * c }));
+}
+const flat = (w: P3[]) => w.map((p) => ({ x: p.x * 1000, y: 100 - p.y * 1000 }));
+
+describe('classifyHand with 3D landmarks', () => {
+  it('reads finger shapes from joint angles, even when the hand is tilted', () => {
+    for (const tilt of [0, 1.1]) {
+      const shape = (f: [boolean, boolean, boolean, boolean], t: 'tucked' | 'out') => {
+        const w = hand3d(f, t, tilt);
+        return classifyHand(flat(w), 90, w);
+      };
+      expect(shape([true, true, true, true], 'out')).toBe('open');
+      expect(shape([true, false, false, false], 'tucked')).toBe('point');
+      expect(shape([true, true, false, false], 'tucked')).toBe('peace');
+      expect(shape([false, false, false, false], 'tucked')).toBe('fist');
+    }
+  });
+
+  it('measures pinch in 3D so tilting the hand does not change it', () => {
+    const w = hand3d([true, true, true, true], 'out');
+    w[4] = { ...w[8], z: w[8].z + 0.01 };
+    const tilted = hand3d([true, true, true, true], 'out', 1.1);
+    tilted[4] = { ...tilted[8], z: tilted[8].z + 0.01 };
+    expect(pinchRatio(w)).toBeLessThan(0.24);
+    expect(Math.abs(pinchRatio(w) - pinchRatio(tilted))).toBeLessThan(0.05);
+    expect(pinchRatio(hand3d([true, true, true, true], 'out'))).toBeGreaterThan(0.5);
   });
 });

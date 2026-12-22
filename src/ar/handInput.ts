@@ -8,14 +8,15 @@
  *    recognised from the 21 landmarks and published in `handState` / 'ar-gesture' events,
  *    so the pet can hop onto an open palm, follow a pointing finger, do tricks, nap, etc.
  */
-import { classifyHand, dist, type HandShape } from './gestures';
+import { classifyHand, dist, fingerBend, type HandShape } from './gestures';
 import { vision, type TrackedHand } from './vision';
 
 /** Pointer id used for real-hand input, so UI can tell a pinch from a finger touch. */
 export const HAND_POINTER_ID = 7001;
 const POINTER_ID = HAND_POINTER_ID;
-const PINCH_ON = 0.3;
-const PINCH_OFF = 0.46;
+// Measured on real hands (3D ratio): pinched ≈ 0.10–0.15, relaxed or moving ≥ 0.34, open 0.5–0.9.
+const PINCH_ON = 0.24;
+const PINCH_OFF = 0.4;
 
 /** Live cursor state for the on-screen hand marker (read every frame, no React re-renders). */
 export const handCursor = { visible: false, x: 0, y: 0, pinching: false, closeness: 0, tips: [] as { x: number; y: number }[] };
@@ -143,8 +144,11 @@ export function startHandInput() {
     }
     // Cursor sits between the thumb tip and the index tip, where things are "held".
     const tx = (h.pts[4].x + h.pts[8].x) / 2, ty = (h.pts[4].y + h.pts[8].y) / 2;
-    cx = Number.isNaN(cx) ? tx : cx + (tx - cx) * 0.6;
-    cy = Number.isNaN(cy) ? ty : cy + (ty - cy) * 0.6;
+    // Glide between tracker updates, but catch up at once on fast moves (no rubber-band lag).
+    const gap = Number.isNaN(cx) ? 0 : Math.hypot(tx - cx, ty - cy);
+    const k = Math.min(1, 0.55 + gap / 60);
+    cx = Number.isNaN(cx) ? tx : cx + (tx - cx) * k;
+    cy = Number.isNaN(cy) ? ty : cy + (ty - cy) * k;
     handCursor.visible = true;
     handCursor.x = cx;
     handCursor.y = cy;
@@ -152,7 +156,7 @@ export function startHandInput() {
     handCursor.closeness = Math.max(0, Math.min(1, (PINCH_OFF + 0.1 - h.pinch) / (PINCH_OFF + 0.1 - PINCH_ON)));
 
     // In a fist the thumb can rest on the curled index finger: that is not a pinch.
-    const indexCurled = dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
+    const indexCurled = h.world ? fingerBend(h.world, 0) > 2.1 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
     // Hysteresis: easy to start a pinch, and it doesn't flicker off while dragging.
     if (!pinching && h.pinch < PINCH_ON && !indexCurled) {
       pinching = true;
@@ -181,7 +185,7 @@ export function startHandInput() {
     handState.speed += (speed - handState.speed) * 0.35;
     handState.still = handState.speed < 0.9 ? handState.still + dt : 0;
 
-    const raw: HandShape = pinching ? 'pinch' : classifyHand(h.pts, size);
+    const raw: HandShape = pinching ? 'pinch' : classifyHand(h.pts, size, h.world);
     if (raw === candidate) candidateFor += dt;
     else {
       candidate = raw;

@@ -191,7 +191,7 @@ export function WebXRRig({ xr, petHeight, realHeightM, children }: { xr: XRHandl
       const view = frame.getViewerPose(refSpace)?.views[0] as (XRView & { camera?: { width: number; height: number } }) | undefined;
       const tex = view?.camera && (gl.xr as unknown as { getCameraTexture?: (c: unknown) => THREE.Texture | undefined }).getCameraTexture?.(view.camera);
       if (view?.camera && tex) {
-        const tw = vision.frameSize, th = Math.round((tw * view.camera.height) / view.camera.width);
+        const tw = Math.min(480, vision.frameSize), th = Math.round((tw * view.camera.height) / view.camera.width);
         if (grab.rt.width !== tw || grab.rt.height !== th) {
           grab.rt.setSize(tw, th);
           grab.buf = new Uint8Array(tw * th * 4);

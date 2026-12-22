@@ -13,10 +13,18 @@ export interface VisionInit {
   segment: boolean;
 }
 
+/** One detected hand: image landmarks (x, y, z flattened, normalised), 3D world landmarks in metres, handedness. */
+export interface RawHand {
+  p: number[];
+  w: number[];
+  score: number;
+  side: string;
+}
+
 export interface VisionResult {
   w: number;
   h: number;
-  hands: number[][][];
+  hands: RawHand[];
   /** Person alpha 0..255 (soft edges, refined later against the camera image), or null if not updated. */
   mask: Uint8Array | null;
   mw: number;
@@ -105,7 +113,19 @@ export function createVisionCore() {
   function process(image: ImageBitmap | ImageData, withSeg: boolean): VisionResult {
     const w = image.width, h = image.height;
     const h0 = performance.now();
-    const hands = hl ? hl.detectForVideo(image, nextTs()).landmarks.slice(0, 2).map((lm) => lm.map((p) => [p.x, p.y])) : [];
+    const hands: RawHand[] = [];
+    if (hl) {
+      const r = hl.detectForVideo(image, nextTs());
+      r.landmarks.slice(0, 2).forEach((lm, i) => {
+        const cat = r.handedness?.[i]?.[0];
+        hands.push({
+          p: lm.flatMap((q) => [q.x, q.y, q.z]),
+          w: (r.worldLandmarks?.[i] ?? []).flatMap((q) => [q.x, q.y, q.z]),
+          score: cat?.score ?? 1,
+          side: cat?.categoryName ?? '',
+        });
+      });
+    }
     const tHands = performance.now() - h0;
     let tSeg = 0;
     let mask: Uint8Array | null = null;

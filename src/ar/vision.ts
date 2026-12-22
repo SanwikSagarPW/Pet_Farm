@@ -8,7 +8,8 @@
  */
 
 // Our own copy first (works offline / behind CDN blocks, cached by the service worker), then the CDN.
-import type { VisionInit } from './visionCore';
+import { pinchRatio, type P3 } from './gestures';
+import type { RawHand, VisionInit } from './visionCore';
 
 const WASM = [`${import.meta.env.BASE_URL}mediapipe`, 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm'];
 const SEG_MODEL = `${import.meta.env.BASE_URL}models/selfie_segmenter.tflite`;
@@ -21,7 +22,22 @@ export interface TrackedHand {
   pinch: number;
   /** Hand size in CSS pixels (wrist to middle knuckle). */
   size: number;
+  /** 21 landmarks in metres around the hand's centre (true 3D shape), when available. */
+  world: P3[] | null;
+  /** 'Left' / 'Right' as reported by the model ('' if unknown). */
+  side: string;
 }
+
+interface HandTrack {
+  wx: number;
+  wy: number;
+  side: string;
+  pinch: number;
+  f: OneEuro[];
+  raw: RawHand | null;
+}
+// Smooth when still (no jitter), quick when moving (no lag). Units: reference pixels.
+const newTrack = (): HandTrack => ({ wx: 0, wy: 0, side: '', pinch: NaN, f: Array.from({ length: 42 }, () => new OneEuro(1.0, 0.012)), raw: null });
 
 export interface VisionProfile {
   tier: 'low' | 'mid' | 'high';
@@ -43,9 +59,9 @@ export function visionProfile(): VisionProfile | null {
   if (typeof WebAssembly !== 'object' || typeof createImageBitmap !== 'function') return null;
   const nav = navigator as Navigator & { deviceMemory?: number };
   const cores = nav.hardwareConcurrency ?? 4, mem = nav.deviceMemory ?? 4;
-  if (cores <= 2 || mem <= 1) return { tier: 'low', frameSize: 256, minInterval: 80, segEvery: 3, segment: false };
-  if (cores <= 4 || mem <= 2) return { tier: 'mid', frameSize: 320, minInterval: 50, segEvery: 2, segment: true };
-  return { tier: 'high', frameSize: 384, minInterval: 33, segEvery: 1, segment: true };
+  if (cores <= 2 || mem <= 1) return { tier: 'low', frameSize: 320, minInterval: 80, segEvery: 3, segment: false };
+  if (cores <= 4 || mem <= 2) return { tier: 'mid', frameSize: 480, minInterval: 50, segEvery: 2, segment: true };
+  return { tier: 'high', frameSize: 640, minInterval: 33, segEvery: 1, segment: true };
 }
 
 export const visionAllowed = () => visionProfile() !== null;
@@ -74,7 +90,7 @@ class OneEuro {
   }
 }
 
-type WorkerResult = { type: 'result'; w: number; h: number; hands: number[][][]; mask: Uint8Array | null; mw: number; mh: number; timings: { hands: number; seg: number } };
+type WorkerResult = { type: 'result'; w: number; h: number; hands: RawHand[]; mask: Uint8Array | null; mw: number; mh: number; timings: { hands: number; seg: number } };
 
 class Vision {
   /** Alpha = how much the real world (people, hands) should cover the 3D scene. Image space. */
@@ -106,7 +122,7 @@ class Vision {
   private lastVideoTime = -1;
   private segImg: ImageData | null = null;
   private handNorm: { x: number; y: number }[][] = [];
-  private filters: OneEuro[][] = [[], []];
+  private tracks: HandTrack[] = [];
   private lostAt = 0;
   private lastResultAt = 0;
   private lastFrameAt = 0;
@@ -215,7 +231,7 @@ class Vision {
       this.lastVideoTime = video.currentTime;
       this.updateVideoMapping(video);
       this.busy = true;
-      // Small frames: far less to copy and upload, and the models work at ~256 px anyway.
+      // Scaled frames: much less to copy than full HD, yet big enough for the hand model to see fingers clearly.
       const s = Math.min(1, this.profile.frameSize / Math.max(video.videoWidth, video.videoHeight));
       const opts: ImageBitmapOptions = { resizeWidth: Math.round(video.videoWidth * s), resizeHeight: Math.round(video.videoHeight * s), resizeQuality: 'low' };
       (resizeOk ? createImageBitmap(video, opts) : createImageBitmap(video))
@@ -262,7 +278,7 @@ class Vision {
     this.hands = [];
     this.handNorm = [];
     this.segImg = null;
-    this.filters = [[], []];
+    this.tracks = [];
     this.lastVideoTime = -1;
     this.mask.getContext('2d')?.clearRect(0, 0, this.mask.width, this.mask.height);
     this.maskVersion++;
@@ -321,36 +337,66 @@ class Vision {
     this.timings.mask = performance.now() - m0;
   }
 
-  private updateHands(raw: number[][][], w: number, h: number, dt: number, now: number) {
+  private updateHands(raw: RawHand[], w: number, h: number, dt: number, now: number) {
+    // Hands below this confidence are usually a glimpse of something hand-like: ignore them.
+    raw = raw.filter((r) => r.score > 0.5);
     if (!raw.length) {
       // Keep the last hands for a moment so one missed frame doesn't drop a held food.
       if (now - this.lostAt > 220) {
         this.hands = [];
         this.handNorm = [];
-        this.filters = [[], []];
+        this.tracks = [];
       }
       return;
     }
     this.lostAt = now;
+    // Filter in "reference pixels" (frame scaled to 640 px), so smoothing feels the same on every device tier.
+    const ref = 640 / Math.max(w, h);
+    const sx = w * ref, sy = h * ref;
+    // Keep each hand on its own track (and filters) even when the model lists them in a different order.
+    const free = this.tracks.slice();
+    const next: HandTrack[] = [];
+    for (const r of raw) {
+      const wx = r.p[0] * sx, wy = r.p[1] * sy;
+      let best = -1, bestD = 140; // max wrist jump between frames, in reference px
+      free.forEach((tr, k) => {
+        const d = Math.hypot(tr.wx - wx, tr.wy - wy) + (tr.side && r.side && tr.side !== r.side ? 60 : 0);
+        if (d < bestD) {
+          bestD = d;
+          best = k;
+        }
+      });
+      const tr = best >= 0 ? free.splice(best, 1)[0] : newTrack();
+      tr.wx = wx;
+      tr.wy = wy;
+      tr.side = r.side || tr.side;
+      tr.raw = r;
+      next.push(tr);
+    }
+    this.tracks = next;
+
     const hands: TrackedHand[] = [];
     const norm: { x: number; y: number }[][] = [];
-    raw.forEach((lm, hi) => {
-      const f = this.filters[hi];
-      const sm = lm.map(([x, y], i) => {
-        f[i * 2] ??= new OneEuro();
-        f[i * 2 + 1] ??= new OneEuro();
-        return { x: f[i * 2].filter(x, dt), y: f[i * 2 + 1].filter(y, dt) };
-      });
+    for (const tr of next) {
+      const r = tr.raw!;
+      const sm: { x: number; y: number }[] = [];
+      for (let i = 0; i < 21; i++) {
+        const x = tr.f[i * 2].filter(r.p[i * 3] * sx, dt) / sx;
+        const y = tr.f[i * 2 + 1].filter(r.p[i * 3 + 1] * sy, dt) / sy;
+        sm.push({ x, y });
+      }
       norm.push(sm);
       const pts = sm.map((p) => this.toScreen(p.x, p.y));
-      const d = (a: number, b: number) => Math.hypot((sm[a].x - sm[b].x) * w, (sm[a].y - sm[b].y) * h);
-      const size = Math.max(1e-3, d(0, 9));
-      hands.push({ pts, pinch: d(4, 8) / size, size: Math.hypot(pts[0].x - pts[9].x, pts[0].y - pts[9].y) });
-    });
+      const world = r.w.length === 63 ? Array.from({ length: 21 }, (_, i) => ({ x: r.w[i * 3], y: r.w[i * 3 + 1], z: r.w[i * 3 + 2] })) : null;
+      // Pinch from the 3D hand (doesn't change when the hand tilts); 2D as a fallback.
+      const d2 = (a: number, b: number) => Math.hypot((sm[a].x - sm[b].x) * w, (sm[a].y - sm[b].y) * h);
+      const pinchNow = world ? pinchRatio(world) : d2(4, 8) / Math.max(1e-3, d2(0, 9));
+      tr.pinch = Number.isNaN(tr.pinch) ? pinchNow : tr.pinch + (pinchNow - tr.pinch) * 0.6;
+      hands.push({ pts, pinch: tr.pinch, size: Math.hypot(pts[0].x - pts[9].x, pts[0].y - pts[9].y), world, side: tr.side });
+    }
     this.hands = hands;
     this.handNorm = norm;
   }
-
   /** Mask = smoothed person mask + exact hand shapes drawn from the landmarks. */
   private composeMask() {
     const img = this.segImg;

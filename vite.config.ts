@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -16,7 +17,7 @@ import { browserslistToTargets } from 'lightningcss';
  * so hand tracking works offline, behind firewalls that block CDNs, and from the service-worker cache.
  */
 function mediapipeRuntime(): Plugin {
-  const dir = resolve(__dirname, 'node_modules/@mediapipe/tasks-vision/wasm');
+  const dir = fileURLToPath(new URL('./node_modules/@mediapipe/tasks-vision/wasm', import.meta.url));
   const files = ['vision_wasm_internal.js', 'vision_wasm_internal.wasm'];
   return {
     name: 'mediapipe-runtime',
