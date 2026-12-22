@@ -372,7 +372,6 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
         // Stroking back and forth on the pet is petting (handled above), not waving hello.
         setRay(x, y);
         if (ray.intersectObject(petHolder.current, true).length > 0) return;
-        env.react?.gust(1);
       }
       if (type === 'clap') env.react?.celebrate();
       // Never interrupt eating or a food being carried.
@@ -719,7 +718,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       <primitive object={fx.group} />
       <mesh ref={ring} geometry={geo.torus()} material={toon('#FFFFFF', { opacity: 0.85 })} rotation={[-Math.PI / 2, 0, 0]} scale={[0.2, 0.2, 0.05]} />
       <group ref={hint}>
-        {[0, 1, 2, 3, 4].map((i) => (
+        {[0, 1, 2].map((i) => (
           <mesh key={i} geometry={geo.sphere(8)} material={toon('#FFFFFF', { opacity: 0.9 })} />
         ))}
       </group>

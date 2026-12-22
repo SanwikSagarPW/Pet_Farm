@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { PetMood } from '../game/types';
 import { quality } from '../quality';
 import { bakeSculpt, Sculpt } from './petSculpt';
-import { featherSkinMaterial, furShellMaterial, furTime, geo, mesh, petSkinMaterial, pivot, shellGeometry, toon } from './toon';
+import { featherSkinMaterial, furShellMaterial, furTime, geo, mergeParts, mesh, petSkinMaterial, pivot, shellGeometry, toon } from './toon';
 
 /** Seconds per bite while eating. The feeding director uses the same value to sync crumbs and sounds. */
 export const BITE_PERIOD = 0.46;
@@ -62,7 +62,7 @@ const S = geo.sphere;
 type V3 = [number, number, number];
 
 function eye(pos: V3, r: number) {
-  return pivot(pos, mesh(S(), '#2E2520', [0, 0, 0], r), mesh(S(10), '#FFFFFF', [r * 0.35, r * 0.4, r * 0.75], r * 0.32));
+  return mergeParts(pivot(pos, mesh(S(), '#2E2520', [0, 0, 0], r), mesh(S(10), '#FFFFFF', [r * 0.35, r * 0.4, r * 0.75], r * 0.32)));
 }
 
 function blush(pos: V3, r: number) {

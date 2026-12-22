@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { audio } from '../../audio/AudioEngine';
 import { sparkleTexture, sprite } from '../sprites';
 import { quality } from '../../quality';
-import { geo, mesh, toon } from '../toon';
+import { geo, mergeParts, mergeStatic, mesh, toon } from '../toon';
 import { backyard } from './backyard';
 import { hitArea, rand, type Builder, type Environment } from './common';
 import { farmyard } from './farmyard';
@@ -65,157 +65,103 @@ function addBonusStar(env: Environment, radius: number) {
   return env;
 }
 
-const AMBIENCE: Record<string, { grass: string[] | null; drift: string[]; driftKind: 'petal' | 'leaf' | 'dust' | 'feather'; critter: string }> = {
-  hutch: { grass: ['#7DB86E', '#93C97F', '#6AA85E'], drift: ['#F9C7D3', '#FFFFFF', '#F5CB69'], driftKind: 'petal', critter: '#F18C7B' },
-  cathouse: { grass: null, drift: ['#FFF6D8', '#FFFFFF'], driftKind: 'dust', critter: '#C7A6E8' },
-  kennel: { grass: ['#6FB35F', '#86C46F', '#5EA052'], drift: ['#F5B04A', '#E57F48', '#F5CB69'], driftKind: 'leaf', critter: '#8DC9E8' },
-  coop: { grass: ['#9CC96A', '#B4D67A', '#86B85C'], drift: ['#FFFFFF', '#FFF4D6'], driftKind: 'feather', critter: '#F5CB69' },
+const AMBIENCE: Record<string, { grass: string[] | null; critter: string }> = {
+  hutch: { grass: ['#7DB86E', '#93C97F', '#6AA85E'], critter: '#F18C7B' },
+  cathouse: { grass: null, critter: '#C7A6E8' },
+  kennel: { grass: ['#6FB35F', '#86C46F', '#5EA052'], critter: '#8DC9E8' },
+  coop: { grass: ['#9CC96A', '#B4D67A', '#86B85C'], critter: '#F5CB69' },
 };
 
-/**
- * A living layer shared by every world: swaying grass, things drifting on the breeze and a
- * friendly butterfly. It also listens to the child's hands: a wave blows a gust of wind, a
- * clap makes every prop join in, and the butterfly comes to land on a pointing finger.
- */
-function addAmbience(env: Environment, radius: number, home: string) {
-  const cfg = AMBIENCE[home] ?? AMBIENCE.hutch;
-  const tmpM = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  let wind = 0;
-  let even = false;
-  let owed = 0;
-  let t = rand(0, 10);
-
-  // --- Grass tufts around the edge (one draw call), bending with the wind ---
-  let grassUpdate = (_: number) => {};
-  if (cfg.grass) {
-    const N = quality.tier === 'high' ? 46 : quality.tier === 'mid' ? 26 : 16;
-    const tufts = Array.from({ length: N }, (_, i) => {
-      const a = (i / N) * Math.PI * 2 + rand(-0.06, 0.06);
-      const r = radius * rand(0.62, 0.93);
-      return { x: Math.cos(a) * r, z: Math.sin(a) * r, h: rand(0.05, 0.1), w: rand(0.018, 0.028), yaw: rand(0, Math.PI), ph: rand(0, 6) };
-    });
-    const inst = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 4, 1, true), toon('#FFFFFF'), N * 3);
-    inst.raycast = () => undefined;
-    for (let i = 0; i < N * 3; i++) inst.setColorAt(i, new THREE.Color(cfg.grass[i % cfg.grass.length]));
-    env.group.add(inst);
-    grassUpdate = () => {
-      tufts.forEach((g, i) => {
-        for (let b = 0; b < 3; b++) {
-          const lean = (b - 1) * 0.35;
-          const sway = Math.sin(t * 2.2 + g.ph + b) * (0.08 + wind * 0.45);
-          e.set(sway, g.yaw + b * 2.1, lean + sway * 0.6);
-          q.setFromEuler(e);
-          p.set(g.x + (b - 1) * 0.012, g.h * 0.5, g.z);
-          s.set(g.w, g.h * (b === 1 ? 1.25 : 1), g.w);
-          inst.setMatrixAt(i * 3 + b, tmpM.compose(p, q, s));
-        }
-      });
-      inst.instanceMatrix.needsUpdate = true;
-    };
+/** Grass tufts around the edge. They stand still, so they become part of the scenery mesh. */
+function grassTufts(radius: number, colors: string[]) {
+  const n = quality.tier === 'high' ? 40 : quality.tier === 'mid' ? 22 : 12;
+  const inst = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 4, 1, true), toon('#FFFFFF'), n * 3);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rand(-0.06, 0.06), r = radius * rand(0.62, 0.93);
+    const h = rand(0.05, 0.1), w = rand(0.018, 0.028), yaw = rand(0, Math.PI);
+    for (let b = 0; b < 3; b++) {
+      q.setFromEuler(e.set(0.05, yaw + b * 2.1, (b - 1) * 0.35));
+      inst.setMatrixAt(i * 3 + b, m.compose(new THREE.Vector3(Math.cos(a) * r + (b - 1) * 0.012, h * 0.5, Math.sin(a) * r), q, new THREE.Vector3(w, h * (b === 1 ? 1.25 : 1), w)));
+      inst.setColorAt(i * 3 + b, new THREE.Color(colors[(i + b) % colors.length]));
+    }
   }
+  return inst;
+}
 
-  // --- Drifting petals / leaves / feathers / dust motes ---
-  const D = quality.tier === 'high' ? 14 : 8;
-  const drift = new THREE.InstancedMesh(geo.sphere(6), toon('#FFFFFF', cfg.driftKind === 'dust' ? { opacity: 0.7 } : undefined), D);
-  drift.raycast = () => undefined;
-  const motes = Array.from({ length: D }, () => ({ x: rand(-radius, radius) * 0.8, y: rand(0.05, 1.1), z: rand(-radius, radius) * 0.8, ph: rand(0, 6), spin: rand(1, 3) }));
-  for (let i = 0; i < D; i++) drift.setColorAt(i, new THREE.Color(cfg.drift[i % cfg.drift.length]));
-  env.group.add(drift);
-  const fall = cfg.driftKind === 'dust' ? 0.02 : cfg.driftKind === 'feather' ? 0.06 : 0.1;
-  const driftUpdate = (dt: number) => {
-    motes.forEach((m, i) => {
-      m.y -= dt * fall * (1 + wind);
-      m.x += dt * (Math.sin(t * 0.7 + m.ph) * 0.06 + wind * 0.5);
-      m.z += dt * Math.cos(t * 0.5 + m.ph) * 0.04;
-      if (m.y < 0.01 || Math.hypot(m.x, m.z) > radius * 1.05) {
-        m.y = rand(0.7, 1.2);
-        m.x = rand(-radius, radius) * 0.6;
-        m.z = rand(-radius, radius) * 0.6;
-      }
-      e.set(Math.sin(t * m.spin + m.ph) * 1.2, t * m.spin * 0.5, Math.cos(t * m.spin + m.ph) * 0.8);
-      q.setFromEuler(e);
-      p.set(m.x, m.y, m.z);
-      if (cfg.driftKind === 'dust') s.setScalar(0.008 + 0.004 * Math.sin(t * 3 + m.ph));
-      else if (cfg.driftKind === 'leaf') s.set(0.03, 0.005, 0.02);
-      else if (cfg.driftKind === 'feather') s.set(0.012, 0.004, 0.035);
-      else s.set(0.022, 0.004, 0.018);
-      drift.setMatrixAt(i, tmpM.compose(p, q, s));
-    });
-    drift.instanceMatrix.needsUpdate = true;
-  };
+/**
+ * The whole world in as few draw calls as possible: everything that never moves becomes ONE
+ * mesh, and the plain parts of each tappable prop are merged too.
+ */
+function flatten(env: Environment) {
+  const moving = new Set<THREE.Object3D>(env.props.map((pr) => pr.object));
+  const scenery = new THREE.Group();
+  for (const c of [...env.group.children]) {
+    if (moving.has(c)) mergeParts(c);
+    else if (!((c as THREE.Mesh).material as THREE.Material | undefined)?.transparent) scenery.add(c);
+  }
+  env.group.add(mergeStatic(scenery));
+}
 
-  // --- Friendly butterfly that wanders, and flies to a pointing finger ---
+/**
+ * The world's friendly butterfly. It wanders about, lands on a pointing finger, and dances
+ * when the child claps (which also makes every prop join in).
+ */
+function addButterfly(env: Environment, radius: number, color: string) {
   const bug = new THREE.Group();
   const wings = [-1, 1].map((side) => {
     const w = new THREE.Group();
-    w.add(mesh(geo.sphere(8), cfg.critter, [side * 0.03, 0, 0.008], [0.032, 0.004, 0.026]), mesh(geo.sphere(8), cfg.critter, [side * 0.022, 0, -0.022], [0.022, 0.004, 0.018]));
+    w.add(mesh(geo.sphere(6), color, [side * 0.03, 0, 0.008], [0.032, 0.004, 0.026]), mesh(geo.sphere(6), color, [side * 0.022, 0, -0.022], [0.022, 0.004, 0.018]));
     bug.add(w);
     return w;
   });
-  bug.add(mesh(geo.sphere(8), '#4A3A36', [0, 0, 0], [0.008, 0.008, 0.03]));
+  bug.add(mesh(geo.sphere(6), '#4A3A36', [0, 0, 0], [0.008, 0.008, 0.03]));
   bug.scale.setScalar(1.4);
-  bug.traverse((o) => (o.raycast = () => undefined));
+  mergeParts(bug).traverse((o) => (o.raycast = () => undefined));
   env.group.add(bug);
-  const target = new THREE.Vector3();
-  const before = new THREE.Vector3();
-  const wander = new THREE.Vector3(radius * 0.5, 0.5, 0);
-  let pointAt: THREE.Vector3 | null = null;
+
+  let t = rand(0, 10);
+  let pointing = false;
   let landed = 0;
   let party = 0;
-  const bugUpdate = (dt: number) => {
-    if (party > 0) {
-      party -= dt;
-      target.set(Math.cos(t * 3) * 0.45, 0.85 + Math.sin(t * 6) * 0.08, Math.sin(t * 3) * 0.45 - 0.1);
-    } else if (pointAt) target.copy(pointAt).add(p.set(0, 0.02, 0));
-    else {
-      wander.set(Math.cos(t * 0.35) * radius * 0.6, 0.45 + Math.sin(t * 0.9) * 0.15, Math.sin(t * 0.5) * radius * 0.5 - radius * 0.1);
-      target.copy(wander);
-    }
-    before.copy(bug.position);
-    bug.position.lerp(target, 1 - Math.exp(-dt * (pointAt ? 3.5 : 1.6)));
-    const dist = bug.position.distanceTo(target);
-    // "Lands" on the finger: wings fold slowly once it arrives.
-    landed = pointAt && dist < 0.04 ? Math.min(1, landed + dt * 2) : Math.max(0, landed - dt * 4);
-    const vel = before.subVectors(bug.position, before);
-    if (vel.lengthSq() > 1e-8) bug.rotation.y = THREE.MathUtils.lerp(bug.rotation.y, Math.atan2(vel.x, vel.z), 0.15);
-    bug.position.y += Math.sin(t * 7) * 0.006 * (1 - landed);
-    const flap = landed > 0.5 ? 0.9 + Math.sin(t * 3) * 0.3 : Math.sin(t * (38 + wind * 20)) * 0.9;
-    wings[0].rotation.z = flap;
-    wings[1].rotation.z = -flap;
-  };
-  bug.position.copy(wander);
+  const target = new THREE.Vector3(), pointAt = new THREE.Vector3(), step = new THREE.Vector3();
+  bug.position.set(radius * 0.5, 0.5, 0);
 
   const ownProps = env.props.slice();
   const update = env.update;
   env.update = (dt) => {
     update(dt);
     t += dt;
-    wind = Math.max(0, wind - dt * 0.6);
-    // Grass and drifting bits move slowly: each is refreshed every other frame, in turn.
-    owed += dt;
-    if ((even = !even)) grassUpdate(dt);
-    else {
-      driftUpdate(owed);
-      owed = 0;
-    }
-    bugUpdate(dt);
+    if (party > 0) {
+      party -= dt;
+      target.set(Math.cos(t * 3) * 0.45, 0.85 + Math.sin(t * 6) * 0.08, Math.sin(t * 3) * 0.45 - 0.1);
+    } else if (pointing) target.copy(pointAt).setY(pointAt.y + 0.02);
+    else target.set(Math.cos(t * 0.35) * radius * 0.6, 0.45 + Math.sin(t * 0.9) * 0.15, Math.sin(t * 0.5) * radius * 0.5 - radius * 0.1);
+    step.subVectors(target, bug.position).multiplyScalar(1 - Math.exp(-dt * (pointing ? 3.5 : 1.6)));
+    bug.position.add(step);
+    if (step.lengthSq() > 1e-8) bug.rotation.y = THREE.MathUtils.lerp(bug.rotation.y, Math.atan2(step.x, step.z), 0.15);
+    // "Lands" on the finger: wings fold slowly once it arrives.
+    landed = pointing && bug.position.distanceTo(target) < 0.04 ? Math.min(1, landed + dt * 2) : Math.max(0, landed - dt * 4);
+    const flap = landed > 0.5 ? 0.9 + Math.sin(t * 3) * 0.3 : Math.sin(t * 38) * 0.9;
+    wings[0].rotation.z = flap;
+    wings[1].rotation.z = -flap;
   };
   env.react = {
-    gust(strength = 1) {
-      wind = Math.min(1.5, wind + strength);
-      audio.play('whoosh');
-    },
     celebrate() {
       party = 2.5;
       ownProps.forEach((pr, i) => setTimeout(() => pr.tap(), i * 140));
     },
-    point(pt) {
-      pointAt = pt ? (pointAt ?? new THREE.Vector3()).copy(pt) : null;
+    point(at) {
+      pointing = !!at;
+      if (at) pointAt.copy(at);
     },
   };
-  return env;
 }
-
 export function buildEnvironment(home: string | undefined, radius: number, accent: string): Environment {
-  return addBonusStar(addAmbience((THEMES[home ?? ''] ?? meadow)({ radius, accent }), radius, home ?? 'hutch'), radius);
+  const env = (THEMES[home ?? ''] ?? meadow)({ radius, accent });
+  const { grass, critter } = AMBIENCE[home ?? ''] ?? AMBIENCE.hutch;
+  if (grass) env.group.add(grassTufts(radius, grass));
+  flatten(env);
+  addButterfly(env, radius, critter);
+  return addBonusStar(env, radius);
 }

@@ -14,10 +14,8 @@ export interface Environment {
   group: THREE.Group;
   props: Prop[];
   update: (dt: number) => void;
-  /** Ways the world reacts to the child's real hands (added by the shared ambient layer). */
+  /** Ways the world reacts to the child's real hands (added with the butterfly). */
   react?: {
-    /** A gust of wind (wave): grass and flowers sway, critters flutter. */
-    gust(strength?: number): void;
     /** Everything joins in (clap): every prop plays its animation. */
     celebrate(): void;
     /** A pointing fingertip in stage units (or null): the friendly critter flies to it. */
@@ -115,26 +113,4 @@ export function scatter(count: number, colors: string[], place: (i: number) => {
     inst.setColorAt(i, new THREE.Color(colors[i % colors.length]));
   }
   return inst;
-}
-
-/** A tiny flying critter (butterfly, bee, leaf) looping around the area. */
-export function flyer(color: string, radius: number, height: number, speed: number, phase = 0) {
-  const g = new THREE.Group();
-  const wings = [-1, 1].map((side) => {
-    const w = mesh(geo.sphere(6), color, [side * 0.025, 0, 0], [0.03, 0.004, 0.022]);
-    g.add(w);
-    return w;
-  });
-  let t = phase;
-  return {
-    object: g,
-    update(dt: number) {
-      t += dt * speed;
-      g.position.set(Math.cos(t) * radius, height + Math.sin(t * 2.3) * 0.07, Math.sin(t * 0.8) * radius * 0.8 - radius * 0.15);
-      g.rotation.y = -t;
-      const flap = Math.sin(t * 40) * 0.8;
-      wings[0].rotation.z = flap;
-      wings[1].rotation.z = -flap;
-    },
-  };
 }

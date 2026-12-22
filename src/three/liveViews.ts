@@ -43,7 +43,7 @@ const PIXEL_RATIO = Math.min(typeof window === 'undefined' ? 1 : window.devicePi
 const views = new Map<Element, View>();
 let renderer: THREE.WebGLRenderer | null = null;
 const bufferSize = { w: 0, h: 0 };
-let still = false;
+let still = quality.cardsMove === 'never';
 let stop: (() => void) | null = null;
 let nextPet = 0;
 let spinning: View[] = [];
@@ -158,9 +158,9 @@ function sleep() {
   stop = null;
 }
 
-/** True during AR: cards are drawn once and then hold still (except on fast computers). */
+/** True during AR: cards are drawn once and then hold still (except on fast computers). The weakest phones never animate them.. */
 export function setCardsStill(on: boolean) {
-  still = on && !quality.cardsMoveInAR;
+  still = quality.cardsMove === 'never' || (on && quality.cardsMove === 'notInAR');
   wake();
 }
 

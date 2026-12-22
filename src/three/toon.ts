@@ -385,6 +385,7 @@ function polishMaterial(src: THREE.Material, noiseScale: number) {
   const key = `${src.uuid}|${noiseScale.toFixed(2)}`;
   let m = polished.get(key);
   if (m) return m;
+  const plain = quality.tier === 'low'; // no per-pixel noise or rim light on the weakest phones
   const s = src as THREE.MeshStandardMaterial;
   if (s.map) s.map.userData.shared = true; // the texture belongs to the cached GLB
   const mat = new THREE.MeshToonMaterial({
@@ -395,7 +396,7 @@ function polishMaterial(src: THREE.Material, noiseScale: number) {
     opacity: s.opacity,
     gradientMap: softGradient(),
   });
-  mat.onBeforeCompile = (sh) => {
+  if (!plain) mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNS = { value: noiseScale };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;\nuniform float uNS;')
@@ -405,7 +406,7 @@ function polishMaterial(src: THREE.Material, noiseScale: number) {
       .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = softVariation(vObjPos, diffuseColor.rgb);')
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.rgb += pow(max(0.0, 1.0 - abs(dot(normal, normalize(vViewPosition)))), 3.0) * 0.14;');
   };
-  mat.customProgramCacheKey = () => 'polished-v2';
+  if (!plain) mat.customProgramCacheKey = () => 'polished-v2';
   mat.userData.shared = true;
   polished.set(key, mat);
   return mat;
@@ -453,39 +454,70 @@ export function blobShadow(size = 1, opacity = 0.28) {
   return m;
 }
 
-/**
- * Merges everything inside a group that never moves on its own into one mesh with vertex
- * colours: a fence of 40 planks becomes a single draw call.
- */
 let mergedMat: THREE.Material | null = null;
-export function mergeStatic(root: THREE.Object3D) {
+type ToonMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
+
+/** Bakes meshes (instanced ones too) into a single mesh with vertex colours, in `root`'s space. */
+function mergeMeshes(root: THREE.Object3D, list: ToonMesh[]) {
   root.updateMatrixWorld(true);
   const toRoot = root.matrixWorld.clone().invert();
   const parts: THREE.BufferGeometry[] = [];
-  root.traverse((o) => {
-    const m = o as THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
-    if (!m.isMesh) return;
-    const g = m.geometry.clone().applyMatrix4(toRoot.clone().multiply(m.matrixWorld));
-    g.deleteAttribute('uv');
-    const n = g.attributes.position.count;
-    const { r, g: gr, b } = m.material.color;
-    const colors = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) colors.set([r, gr, b], i * 3);
-    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    parts.push(g);
-  });
+  const m = new THREE.Matrix4(), col = new THREE.Color();
+  for (const o of list) {
+    const inst = (o as unknown as THREE.InstancedMesh).isInstancedMesh ? (o as unknown as THREE.InstancedMesh) : null;
+    for (let k = 0; k < (inst?.count ?? 1); k++) {
+      const g = o.geometry.clone();
+      if (inst) {
+        inst.getMatrixAt(k, m);
+        g.applyMatrix4(m);
+      }
+      g.applyMatrix4(m.multiplyMatrices(toRoot, o.matrixWorld));
+      g.deleteAttribute('uv');
+      const own = g.getAttribute('color') as THREE.BufferAttribute | undefined;
+      const n = g.attributes.position.count;
+      const colors = new Float32Array(n * 3);
+      const base = new THREE.Color();
+      for (let i = 0; i < n; i++) {
+        base.copy(o.material.color);
+        if (inst?.instanceColor) base.multiply(col.fromBufferAttribute(inst.instanceColor, k));
+        if (own) base.multiply(col.fromBufferAttribute(own, i));
+        colors.set([base.r, base.g, base.b], i * 3);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      parts.push(g);
+    }
+  }
   const merged = mergeGeometries(parts);
   parts.forEach((g) => g.dispose());
-  if (!merged) return root;
+  if (!merged) return;
   if (!mergedMat) {
     mergedMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonGradient() });
     mergedMat.userData.shared = true;
   }
-  root.clear();
+  for (const o of list) {
+    o.removeFromParent();
+    disposeObject(o);
+  }
   root.add(new THREE.Mesh(merged, mergedMat));
+}
+
+const canMerge = (o: THREE.Object3D) => (o as THREE.Mesh).isMesh && o.visible && !(o as ToonMesh).material.transparent;
+
+/** Merges a whole group whose parts never move on their own: a fence of 40 planks becomes one draw call. */
+export function mergeStatic<T extends THREE.Object3D>(root: T): T {
+  const list: ToonMesh[] = [];
+  root.traverse((o) => void (canMerge(o) && list.push(o as ToonMesh)));
+  if (list.length) mergeMeshes(root, list);
   return root;
 }
 
+/** For moving things: merges the plain parts within each group, keeping groups that move separately. */
+export function mergeParts<T extends THREE.Object3D>(root: T): T {
+  for (const c of [...root.children]) if (c.children.length) mergeParts(c);
+  const list = root.children.filter((c) => canMerge(c) && !c.children.length && !(c as THREE.InstancedMesh).isInstancedMesh) as ToonMesh[];
+  if (list.length > 1) mergeMeshes(root, list);
+  return root;
+}
 /** Dispose an object tree, skipping shared cached resources. */
 export function disposeObject(root: THREE.Object3D) {
   root.traverse((o) => {

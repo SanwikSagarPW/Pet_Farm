@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { audio } from '../../audio/AudioEngine';
 import { makeBowl } from '../sprites';
 import { geo, mesh } from '../toon';
-import { flyer, ground, hitArea, house, oneShot, scatter, type Builder, type Prop } from './common';
+import { ground, hitArea, house, oneShot, scatter, type Builder, type Prop } from './common';
 
 /** Chick's farmyard: a pond with ripples, a swaying scarecrow, hay bales and sunflowers. */
 export const farmyard: Builder = ({ radius, accent }) => {
@@ -80,10 +80,6 @@ export const farmyard: Builder = ({ radius, accent }) => {
     return { p: new THREE.Vector3(Math.cos(a) * radius * 0.88, 0.03, Math.sin(a) * radius * 0.88), s: new THREE.Vector3(0.035, 0.025, 0.035) };
   }));
   group.add(scatter(10, ['#E8CC7E'], (i) => ({ p: new THREE.Vector3(-0.5 + (i % 5) * 0.25, 0.012, 0.55 + Math.floor(i / 5) * 0.2), s: new THREE.Vector3(0.1, 0.01, 0.02) }), geo.box()));
-
-  const bugs = [flyer('#F18C7B', radius * 0.6, 0.4, 1.2), flyer('#FFFFFF', radius * 0.7, 0.65, 0.7, 3)];
-  bugs.forEach((b) => group.add(b.object));
-  updates.push((dt) => bugs.forEach((b) => b.update(dt)));
 
   return { group, props, update: (dt) => updates.forEach((u) => u(dt)) };
 };

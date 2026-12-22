@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { audio } from '../../audio/AudioEngine';
 import { makeBowl } from '../sprites';
 import { geo, mesh, toon } from '../toon';
-import { flyer, ground, hitArea, house, oneShot, type Builder, type Prop } from './common';
+import { ground, hitArea, house, oneShot, type Builder, type Prop } from './common';
 
 /** Mimi's cosy living room: rug, bouncy yarn, a dangling fish toy, cushion and a sunny window patch. */
 export const livingRoom: Builder = ({ radius, accent }) => {
@@ -86,10 +86,6 @@ export const livingRoom: Builder = ({ radius, accent }) => {
   });
   props.push({ object: cushion, reaction: 'cheer', tap: () => (squish.start(), audio.play('munch'), cushion.position.clone().setY(0.2)) });
   group.add(cushion);
-
-  const motes = [flyer('#FFFFFF', radius * 0.5, 0.5, 0.35), flyer('#FFF3B8', radius * 0.4, 0.7, 0.3, 3)];
-  motes.forEach((m) => group.add(m.object));
-  updates.push((dt) => motes.forEach((m) => m.update(dt)));
 
   return { group, props, update: (dt) => updates.forEach((u) => u(dt)) };
 };

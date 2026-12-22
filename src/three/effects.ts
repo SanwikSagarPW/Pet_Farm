@@ -8,9 +8,10 @@ import { geo, toon } from './toon';
  */
 export function createEffects() {
   const group = new THREE.Group();
-  const N = 40;
+  const N = 14;
   const crumbs = new THREE.InstancedMesh(geo.box(), toon('#FFFFFF'), N);
   crumbs.frustumCulled = false;
+  crumbs.visible = false; // nothing is drawn between effects
   const pool = Array.from({ length: N }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0, size: 0, spin: 0 }));
   const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
   const white = new THREE.Color('#FFFFFF');
@@ -21,7 +22,7 @@ export function createEffects() {
   group.add(crumbs);
   let next = 0;
 
-  const sparks = Array.from({ length: 10 }, () => {
+  const sparks = Array.from({ length: 5 }, () => {
     const s = sprite(sparkleTexture(), 0.12);
     s.visible = false;
     group.add(s);
@@ -47,7 +48,7 @@ export function createEffects() {
         crumbs.setColorAt(idx, col.set(color).offsetHSL(0, 0, (Math.random() - 0.5) * 0.15));
       }
       if (crumbs.instanceColor) crumbs.instanceColor.needsUpdate = true;
-      anyAlive = true;
+      crumbs.visible = anyAlive = true;
     },
     /** Sparkles popping out around a point (happy moments). */
     sparkle(at: THREE.Vector3) {
@@ -83,6 +84,7 @@ export function createEffects() {
         m.compose(c.p, q.setFromEuler(e.set(c.spin, c.spin * 0.7, 0)), sc.set(s, s, s));
         crumbs.setMatrixAt(i, m);
       }
+      crumbs.visible = anyAlive;
       crumbs.instanceMatrix.needsUpdate = true;
       for (const sp of sparks) {
         if (sp.life <= 0) continue;

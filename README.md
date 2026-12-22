@@ -107,11 +107,11 @@ scripts/      validate-content.mjs
 
 Phones come first: all workload settings live in `src/quality.ts`.
 
-- **Device tiers:** `low`, `mid` and `high` set pixel ratio, mesh detail, fur layers, camera size and vision rate. Phones and tablets never get `high`, whatever their specs say. Add `?quality=low` (or `mid`, `high`) to the address to test a tier.
+- **Device tiers:** `low`, `mid` and `high` set pixel ratio, mesh detail, fur layers, camera size and vision rate. Phones and tablets never get `high`, whatever their specs say, and budget phones are recognised by their graphics chip. `low` runs at a steady 30 fps, and its 3D cards are drawn once and then hold still, so menus use no GPU at all. Add `?quality=low` (or `mid`, `high`) to the address to test a tier.
 - **Governor** (`src/three/PerfGovernor.tsx`): if frames keep arriving late, it lowers resolution, then fur layers and edge sharpening, then settles on a steady 30 fps. It never steps back up, so the picture doesn't flicker between settings.
 - **One loop** (`src/frameLoop.ts`): vision, gestures, cursor, 3D and cards share a single `requestAnimationFrame` loop in a fixed order, capped at 60 fps. In WebXR the AR clock drives it.
 - **Pets:** meshes are built in a Web Worker (`petBake.worker.ts`). Colour noise is baked into the vertices, fur is one instanced draw call with the outer layers first, and touches test a simple egg shape instead of every triangle.
-- **Scenery:** houses and fences are merged into one draw call each (`mergeStatic`).
+- **Scenery:** everything in a world that never moves is one mesh and one draw call (`flatten` in `environments/index.ts`). There are no decorative particles; crumbs, sparkles and hearts only appear as feedback and cost nothing in between.
 - **Cards** (`src/three/liveViews.ts`): each 3D card has its own small canvas, loads only when visible and is redrawn only when it moves. During AR on phones the cards hold still.
 - **Vision:** the hand tracker only glances a few times a second until a hand appears, the person mask almost stops when nobody is in view, and on phones the two models never run on the same camera frame. Phones follow one hand, so the clap gesture is for computers.
 - **Also:** no real-time shadows (soft blob shadows instead) and no post-processing; repeated parts use `InstancedMesh`; screens and GLB loaders are code-split; the camera, sensors and XR sessions always stop when leaving AR. Foods are CC0 Kenney Food Kit GLBs with built-in fallbacks.
@@ -145,7 +145,7 @@ Tap a pet at any time to make it giggle.
 
 ## Pet worlds
 
-Each pet has its own themed world in `src/three/environments` (meadow, living room, backyard, farmyard). Tap the props to play with them (carrot patch, yarn ball, sprinkler, pond...), and watch for the golden star that floats up now and then. Every world also has swaying grass, things drifting on the breeze (petals, leaves, feathers or dust motes) and a friendly butterfly.
+Each pet has its own themed world in `src/three/environments` (meadow, living room, backyard, farmyard). Tap the props to play with them (carrot patch, yarn ball, sprinkler, pond...), and watch for the golden star that floats up now and then. Every world also has a friendly butterfly.
 
 ## Offline and slow connections
 
@@ -163,7 +163,7 @@ All vision runs on the device using MediaPipe (Apache-2.0): a selfie segmenter a
 - **Accurate fingers:** the hand model sees frames up to 640 px (480 px on phones). Each hand keeps its own track and smoothing filter, matched by position and left/right, so two hands never swap. A One Euro filter is tuned to stay still without jitter and keep up with fast moves without lag. Pinch and finger shapes use MediaPipe's 3D world landmarks: joint angles and true 3D distances, so tilting or turning the hand doesn't change them. Pinch thresholds were tuned on real hands (pinched ≈ 0.1–0.15, open ≥ 0.5).
 - **Hand tricks** (`src/ar/gestures.ts` recognises the hand shape, `handInput.ts` the motion):
   - Hold a flat open hand still: the pet hops onto your palm and rides along. Close your hand or take it away and it hops back down.
-  - Wave: the pet waves back, and a gust of wind blows through its world.
+  - Wave: the pet waves back. (Stroking back and forth on the pet itself is petting.)
   - Thumbs up: a happy twirl. Peace sign: the pet sits up and begs.
   - Point: the pet watches your finger and the world's butterfly flies over to it.
   - Clap: every prop in the world plays at once. Fist: nap time (tap or pet it to wake it up).

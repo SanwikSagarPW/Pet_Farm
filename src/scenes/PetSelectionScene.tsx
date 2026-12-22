@@ -45,7 +45,7 @@ export function PetSelectionScene() {
             <PetPreview animal={animal} mood="select" className="absolute inset-0" />
           ) : (
             <div className="grid h-full place-items-center px-6 text-center">
-              <div className="bob flex items-center gap-2 rounded-3xl bg-white px-5 py-3 shadow-soft">
+              <div className="flex items-center gap-2 rounded-3xl bg-white px-5 py-3 shadow-soft">
                 <p className="text-xl font-extrabold">Pick a pet to feed!</p>
               </div>
             </div>

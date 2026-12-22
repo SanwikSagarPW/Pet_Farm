@@ -9,6 +9,11 @@ describe('pickTier', () => {
     expect(pickTier({ mobile: true, cores: 8, memory: 3 })).toBe('low');
     expect(pickTier({ mobile: true, cores: 4, memory: 4 })).toBe('low');
   });
+  it('spots budget phones by their graphics chip, even with 8 cores and 4 GB', () => {
+    const phone = { mobile: true, cores: 8, memory: 4 };
+    for (const gpu of ['PowerVR Rogue GE8320', 'Mali-G52 MC2', 'Adreno (TM) 610', 'ANGLE (ARM, Mali-G51, OpenGL ES 3.2)']) expect(pickTier({ ...phone, gpu })).toBe('low');
+    for (const gpu of ['Adreno (TM) 740', 'Mali-G710', 'Apple GPU', '']) expect(pickTier({ ...phone, gpu })).toBe('mid');
+  });
   it('keeps full quality for real computers only', () => {
     expect(pickTier({ mobile: false, cores: 16, memory: 8 })).toBe('high');
     expect(pickTier({ mobile: false, cores: 4, memory: 8 })).toBe('mid');

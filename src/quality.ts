@@ -22,8 +22,10 @@ export interface Quality {
   foodSmoothing: number;
   /** Small 3D cards redrawn per frame. */
   cardsPerFrame: number;
-  /** Cards keep moving while AR is running. */
-  cardsMoveInAR: boolean;
+  /** Highest frame rate. An even 30 (the camera's own rate) beats an uneven 45, and saves battery. */
+  fps: number;
+  /** When the small 3D cards move: always, everywhere but AR, or never (drawn once). */
+  cardsMove: 'always' | 'notInAR' | 'never';
   /** Snap the people cut-out to the camera picture (costs a video texture). */
   sharpEdges: boolean;
   /** WebXR render resolution relative to the device default. */
@@ -46,17 +48,17 @@ export interface Quality {
 
 const TIERS: Record<Tier, Quality> = {
   low: {
-    tier: 'low', dpr: 1, petCell: 0.026, shells: 5, cardShells: 3, strands: 70, foodSmoothing: 0, cardsPerFrame: 1, cardsMoveInAR: false, sharpEdges: false, xrScale: 0.7,
+    tier: 'low', dpr: 1, petCell: 0.028, shells: 4, cardShells: 3, strands: 62, foodSmoothing: 0, cardsPerFrame: 1, fps: 30, cardsMove: 'never', sharpEdges: false, xrScale: 0.7,
     camera: { width: 640, height: 480 },
-    vision: { frameSize: 320, handMs: 90, idleMs: 280, personMs: 0, hands: 1, together: false },
+    vision: { frameSize: 320, handMs: 100, idleMs: 330, personMs: 0, hands: 1, together: false },
   },
   mid: {
-    tier: 'mid', dpr: 1.5, petCell: 0.021, shells: 8, cardShells: 4, strands: 90, foodSmoothing: 1, cardsPerFrame: 1, cardsMoveInAR: false, sharpEdges: true, xrScale: 0.85,
+    tier: 'mid', dpr: 1.5, petCell: 0.021, shells: 7, cardShells: 4, strands: 90, foodSmoothing: 1, cardsPerFrame: 1, fps: 60, cardsMove: 'notInAR', sharpEdges: true, xrScale: 0.85,
     camera: { width: 960, height: 540 },
     vision: { frameSize: 480, handMs: 50, idleMs: 180, personMs: 100, hands: 1, together: false },
   },
   high: {
-    tier: 'high', dpr: 1.75, petCell: 0.016, shells: 11, cardShells: 6, strands: 115, foodSmoothing: 1, cardsPerFrame: 3, cardsMoveInAR: true, sharpEdges: true, xrScale: 1,
+    tier: 'high', dpr: 1.75, petCell: 0.016, shells: 11, cardShells: 6, strands: 115, foodSmoothing: 1, cardsPerFrame: 3, fps: 60, cardsMove: 'always', sharpEdges: true, xrScale: 1,
     camera: { width: 1280, height: 720 },
     vision: { frameSize: 640, handMs: 33, idleMs: 80, personMs: 40, hands: 2, together: true },
   },
@@ -67,16 +69,35 @@ export interface DeviceInfo {
   cores: number;
   /** GB, or undefined where the browser doesn't say (Safari, Firefox). */
   memory?: number;
+  /** Graphics chip name, '' where the browser hides it. */
+  gpu?: string;
 }
+
+/** Graphics chips found in budget phones, plus software rendering. */
+const WEAK_GPU = /Mali-(4\d\d|T\d|G31|G5[12]\b)|Adreno \(TM\) ([2-5]\d\d|61[02])|PowerVR.*(GE8|SGX|G6)|IMG BXM|SwiftShader|llvmpipe/i;
 
 /**
  * Phones never get the desktop tier: a modern phone reports 8 cores and 8 GB like a laptop,
  * but has a fraction of the GPU and slows down as it warms up.
  */
-export function pickTier({ mobile, cores, memory }: DeviceInfo): Tier {
-  if (cores <= 2 || (memory !== undefined && memory <= 2)) return 'low';
+export function pickTier({ mobile, cores, memory, gpu = '' }: DeviceInfo): Tier {
+  if (cores <= 2 || WEAK_GPU.test(gpu) || (memory !== undefined && memory <= 2)) return 'low';
   if (mobile) return memory !== undefined && (memory <= 3 || cores <= 4) ? 'low' : 'mid';
   return cores <= 4 || (memory !== undefined && memory <= 4) ? 'mid' : 'high';
+}
+
+/** Budget phones often report 8 cores and 4 GB, so the graphics chip is the best clue. */
+function gpuName() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    if (!gl) return '';
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext(); // give it straight back
+    return name;
+  } catch {
+    return '';
+  }
 }
 
 function detect(): Tier {
@@ -86,7 +107,7 @@ function detect(): Tier {
   const nav = navigator as Navigator & { deviceMemory?: number };
   const touchMac = /Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1; // iPads say they are Macs
   const mobile = touchMac || /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent) || !!window.matchMedia?.('(pointer: coarse)').matches;
-  return pickTier({ mobile, cores: nav.hardwareConcurrency ?? 4, memory: nav.deviceMemory });
+  return pickTier({ mobile, cores: nav.hardwareConcurrency ?? 4, memory: nav.deviceMemory, gpu: gpuName() });
 }
 
 export const quality: Quality = TIERS[detect()];
@@ -96,7 +117,7 @@ export const perf = {
   level: 0,
   dpr: Math.min(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1, quality.dpr),
   /** Rendered frames per second. Also stops 90/120 Hz phones from doing double the work. */
-  fps: 60,
+  fps: quality.fps,
   /** Share of fur layers drawn. */
   fur: 1,
   sharpEdges: quality.sharpEdges,

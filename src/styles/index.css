@@ -110,12 +110,6 @@ button {
 }
 .star-pop { animation: star-pop 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 
-@keyframes bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-}
-.bob { animation: bob 1.8s ease-in-out infinite; }
-
 @keyframes wiggle {
   0%, 100% { transform: rotate(0); }
   25% { transform: rotate(-6deg); }
@@ -132,7 +126,7 @@ button {
 .drag-hint { animation: drag-hint 2.2s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .screen-in, .sheet-in, .pop-in, .star-pop, .bob, .wiggle, .drag-hint { animation: none; }
+  .screen-in, .sheet-in, .pop-in, .star-pop, .wiggle, .drag-hint { animation: none; }
 }
 
 input[type='range'] {

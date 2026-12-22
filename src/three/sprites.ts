@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { geo, toon } from './toon';
+import { geo, mergeStatic, toon } from './toon';
 
 /** Small canvas-drawn sprites for reactions (hearts, "?", sparkles). Created once, reused. */
 const textures = new Map<string, THREE.Texture>();
@@ -96,6 +96,7 @@ export function makeBowl(radius: number, color = '#8DC9E8') {
   inner.position.y = 0.165;
   inner.scale.setScalar(0.86);
   g.add(outer, inner);
+  mergeStatic(g);
   g.scale.set(radius, radius, radius);
   return g;
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { audio } from '../../audio/AudioEngine';
 import { makeBowl } from '../sprites';
 import { geo, mesh, toon } from '../toon';
-import { fence, flyer, ground, hitArea, house, oneShot, scatter, type Builder, type Prop } from './common';
+import { fence, ground, hitArea, house, oneShot, scatter, type Builder, type Prop } from './common';
 
 /** Buddy's backyard: bouncy ball, a sprinkler to splash in, a hydrant, a tree and a picket fence. */
 export const backyard: Builder = ({ radius, accent }) => {
@@ -46,30 +46,25 @@ export const backyard: Builder = ({ radius, accent }) => {
   const sprinkler = new THREE.Group();
   sprinkler.position.set(radius * 0.2, 0, -radius * 0.7);
   sprinkler.add(mesh(geo.cylinder(1, 10), '#5E9A66', [0, 0.03, 0], [0.05, 0.06, 0.05]), mesh(geo.cylinder(1, 10), '#8DC9E8', [0, 0.09, 0], [0.025, 0.08, 0.025]), hitArea(0.16, 0.1));
-  const DROPS = 24;
+  const DROPS = 10;
   const drops = new THREE.InstancedMesh(geo.sphere(6), toon('#BFE6F7'), DROPS);
   drops.frustumCulled = false;
+  drops.visible = false;
   sprinkler.add(drops);
   const spray = oneShot(2.2);
-  const dm = new THREE.Matrix4(), dq = new THREE.Quaternion(), hidden = new THREE.Matrix4().makeScale(0, 0, 0);
-  for (let i = 0; i < DROPS; i++) drops.setMatrixAt(i, hidden);
+  const dm = new THREE.Matrix4(), dq = new THREE.Quaternion();
   let sprayT = 0;
+  const at = new THREE.Vector3(), size = new THREE.Vector3(0.02, 0.02, 0.02);
   updates.push((dt) => {
     const k = spray.step(dt);
-    if (k === null) {
-      if (sprayT > 0) {
-        sprayT = 0;
-        for (let i = 0; i < DROPS; i++) drops.setMatrixAt(i, hidden);
-        drops.instanceMatrix.needsUpdate = true;
-      }
-      return;
-    }
+    drops.visible = k !== null;
+    if (k === null) return;
     sprayT += dt;
     for (let i = 0; i < DROPS; i++) {
       const phase = (sprayT * 1.6 + i / DROPS) % 1;
       const a = (i / DROPS) * Math.PI * 2 + sprayT * 2;
       const r = phase * 0.28;
-      drops.setMatrixAt(i, dm.compose(new THREE.Vector3(Math.cos(a) * r, 0.12 + Math.sin(phase * Math.PI) * 0.3, Math.sin(a) * r), dq, new THREE.Vector3(0.016, 0.016, 0.016)));
+      drops.setMatrixAt(i, dm.compose(at.set(Math.cos(a) * r, 0.12 + Math.sin(phase * Math.PI) * 0.3, Math.sin(a) * r), dq, size));
     }
     drops.instanceMatrix.needsUpdate = true;
   });
@@ -100,10 +95,6 @@ export const backyard: Builder = ({ radius, accent }) => {
     const r = radius * 0.88;
     return { p: new THREE.Vector3(Math.cos(a) * r, 0.03, Math.sin(a) * r), s: new THREE.Vector3(0.04, 0.03, 0.04) };
   }));
-
-  const bees = [flyer('#F5CB69', radius * 0.6, 0.5, 1.6), flyer('#FFFFFF', radius * 0.5, 0.7, 1.0, 2.5)];
-  bees.forEach((b) => group.add(b.object));
-  updates.push((dt) => bees.forEach((b) => b.update(dt)));
 
   return { group, props, update: (dt) => updates.forEach((u) => u(dt)) };
 };

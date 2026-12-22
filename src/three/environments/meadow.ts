@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { audio } from '../../audio/AudioEngine';
 import { makeBowl } from '../sprites';
 import { geo, mesh } from '../toon';
-import { fence, flyer, ground, hitArea, house, oneShot, scatter, type Builder, type Prop } from './common';
+import { fence, ground, hitArea, house, oneShot, scatter, type Builder, type Prop } from './common';
 
 /** Coco's sunny meadow: carrot patch, a log tunnel, wild flowers and butterflies. */
 export const meadow: Builder = ({ radius, accent }) => {
@@ -83,10 +83,6 @@ export const meadow: Builder = ({ radius, accent }) => {
     return { p: new THREE.Vector3(Math.cos(a) * r, 0.035, Math.sin(a) * r), s: new THREE.Vector3(0.045, 0.035, 0.045) };
   });
   group.add(flowers);
-
-  const bf = [flyer('#F18C7B', radius * 0.7, 0.45, 1.1), flyer('#8DC9E8', radius * 0.5, 0.6, 0.8, 2), flyer('#F5CB69', radius * 0.8, 0.35, 1.4, 4)];
-  bf.forEach((f) => group.add(f.object));
-  updates.push((dt) => bf.forEach((f) => f.update(dt)));
 
   return { group, props, update: (dt) => updates.forEach((u) => u(dt)) };
 };
