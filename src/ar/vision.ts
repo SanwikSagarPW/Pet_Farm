@@ -19,6 +19,8 @@ const SEG_MODEL = `${import.meta.env.BASE_URL}models/selfie_segmenter.tflite`;
 const HAND_MODEL = `${import.meta.env.BASE_URL}models/hand_landmarker.task`;
 
 export interface TrackedHand {
+  id: number;
+  seenAt: number;
   /** 21 landmarks in CSS pixels. */
   pts: { x: number; y: number }[];
   /** Thumb–index distance divided by hand size (small = pinching). */
@@ -32,15 +34,16 @@ export interface TrackedHand {
 }
 
 interface HandTrack {
+  id: number;
   wx: number;
   wy: number;
   side: string;
-  pinch: number;
   f: OneEuro[];
   raw: RawHand | null;
 }
 // Smooth when still (no jitter), quick when moving (no lag). Units: reference pixels.
-const newTrack = (): HandTrack => ({ wx: 0, wy: 0, side: '', pinch: NaN, f: Array.from({ length: 42 }, () => new OneEuro(1.0, 0.012)), raw: null });
+let nextId = 0;
+const newTrack = (): HandTrack => ({ id: ++nextId, wx: 0, wy: 0, side: '', f: Array.from({ length: 42 }, () => new OneEuro(1.0, 0.012)), raw: null });
 
 /** Any device that can run WebAssembly can play with real hands; `quality.vision` sets how hard it works. */
 export const visionAllowed = () => typeof WebAssembly === 'object' && typeof createImageBitmap === 'function';
@@ -108,6 +111,8 @@ class Vision {
   private lastVideoTime = -1;
   private segImg: ImageData | null = null;
   private handNorm: { x: number; y: number }[][] = [];
+  private frameWidth = 0;
+  private frameHeight = 0;
   private tracks: HandTrack[] = [];
   private lostAt = 0;
   private lastResultAt = 0;
@@ -168,7 +173,8 @@ class Vision {
       await new Promise((r) => setTimeout(r));
       try {
         this.onResult(core.process(image, plan.hands, plan.seg));
-      } catch {
+      } catch (error) {
+        console.warn('Vision frame failed', error);
         this.busy = false;
       } finally {
         if ('close' in image) image.close();
@@ -320,6 +326,19 @@ class Vision {
   private onResult(r: VisionResult) {
     this.busy = false;
     if (!this.running) return;
+    if (r.error) {
+      console.warn('Vision frame failed', r.error);
+      return;
+    }
+    if (r.w !== this.frameWidth || r.h !== this.frameHeight) {
+      this.frameWidth = r.w;
+      this.frameHeight = r.h;
+      this.tracks = [];
+      this.hands = [];
+      this.handNorm = [];
+      this.segImg = null;
+      this.person = false;
+    }
     const now = performance.now();
     if (r.hands) {
       this.learnCost('hands', r.timings.hands);
@@ -345,8 +364,8 @@ class Vision {
     this.timings.mask = performance.now() - m0;
   }
   private updateHands(raw: RawHand[], w: number, h: number, dt: number, now: number) {
-    // Hands below this confidence are usually a glimpse of something hand-like: ignore them.
-    raw = raw.filter((r) => r.score > 0.5);
+    // The category score describes left vs right, not detection confidence.
+    raw = raw.filter((r) => r.p.length === 63 && r.p.every(Number.isFinite));
     if (!raw.length) {
       // Keep the last hands for a moment so one missed frame doesn't drop a held food.
       if (now - this.lostAt > 220) {
@@ -367,7 +386,7 @@ class Vision {
       const wx = r.p[0] * sx, wy = r.p[1] * sy;
       let best = -1, bestD = 140; // max wrist jump between frames, in reference px
       free.forEach((tr, k) => {
-        const d = Math.hypot(tr.wx - wx, tr.wy - wy) + (tr.side && r.side && tr.side !== r.side ? 60 : 0);
+        const d = Math.hypot(tr.wx - wx, tr.wy - wy) + (r.score > 0.75 && tr.side && r.side && tr.side !== r.side ? 60 : 0);
         if (d < bestD) {
           bestD = d;
           best = k;
@@ -376,7 +395,7 @@ class Vision {
       const tr = best >= 0 ? free.splice(best, 1)[0] : newTrack();
       tr.wx = wx;
       tr.wy = wy;
-      tr.side = r.side || tr.side;
+      if (r.score > 0.75) tr.side = r.side;
       tr.raw = r;
       next.push(tr);
     }
@@ -394,12 +413,11 @@ class Vision {
       }
       norm.push(sm);
       const pts = sm.map((p) => this.toScreen(p.x, p.y));
-      const world = r.w.length === 63 ? Array.from({ length: 21 }, (_, i) => ({ x: r.w[i * 3], y: r.w[i * 3 + 1], z: r.w[i * 3 + 2] })) : null;
+      const world = r.w.length === 63 && r.w.every(Number.isFinite) ? Array.from({ length: 21 }, (_, i) => ({ x: r.w[i * 3], y: r.w[i * 3 + 1], z: r.w[i * 3 + 2] })) : null;
       // Pinch from the 3D hand (doesn't change when the hand tilts); 2D as a fallback.
       const d2 = (a: number, b: number) => Math.hypot((sm[a].x - sm[b].x) * w, (sm[a].y - sm[b].y) * h);
       const pinchNow = world ? pinchRatio(world) : d2(4, 8) / Math.max(1e-3, d2(0, 9));
-      tr.pinch = Number.isNaN(tr.pinch) ? pinchNow : tr.pinch + (pinchNow - tr.pinch) * 0.6;
-      hands.push({ pts, pinch: tr.pinch, size: Math.hypot(pts[0].x - pts[9].x, pts[0].y - pts[9].y), world, side: tr.side });
+      hands.push({ id: tr.id, seenAt: now, pts, pinch: pinchNow, size: Math.hypot(pts[0].x - pts[9].x, pts[0].y - pts[9].y), world, side: tr.side });
     }
     this.hands = hands;
     this.handNorm = norm;
@@ -407,7 +425,8 @@ class Vision {
   /** Mask = smoothed person mask + exact hand shapes drawn from the landmarks. */
   private composeMask() {
     const img = this.segImg;
-    const mw = img?.width ?? 256, mh = img?.height ?? 256;
+    // Keep pixels square on hand-only devices too, even for portrait camera feeds.
+    const mw = img?.width ?? this.frameWidth, mh = img?.height ?? this.frameHeight;
     if (this.mask.width !== mw || this.mask.height !== mh) {
       this.mask.width = mw;
       this.mask.height = mh;
@@ -419,24 +438,30 @@ class Vision {
     ctx.lineCap = ctx.lineJoin = 'round';
     for (const lm of this.handNorm) {
       const P = lm.map((p) => [p.x * mw, p.y * mh] as const);
-      const finger = Math.hypot(P[5][0] - P[9][0], P[5][1] - P[9][1]) * 0.95;
+      const length = (i: number, j: number) => Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]);
+      const finger = Math.max(1, length(5, 17) * 0.28, length(0, 9) * 0.16);
       // Soft outer edge first, then the solid hand.
       for (const [scale, a] of [[1.35, 0.45], [1, 1]] as const) {
         ctx.globalAlpha = a;
-        ctx.lineWidth = finger * scale;
-        ctx.beginPath();
-        for (const [i, j] of BONES) {
-          ctx.moveTo(P[i][0], P[i][1]);
-          ctx.lineTo(P[j][0], P[j][1]);
+        for (const tips of [false, true]) {
+          ctx.lineWidth = finger * scale * (tips ? 0.78 : 1);
+          ctx.beginPath();
+          for (const [i, j] of BONES) {
+            if ((j % 4 === 0) !== tips) continue;
+            ctx.moveTo(P[i][0], P[i][1]);
+            ctx.lineTo(P[j][0], P[j][1]);
+          }
+          ctx.stroke();
         }
-        ctx.stroke();
+        ctx.lineWidth = finger * scale;
         ctx.beginPath();
         PALM.forEach((i, k) => (k ? ctx.lineTo(P[i][0], P[i][1]) : ctx.moveTo(P[i][0], P[i][1])));
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
       }
-      // The forearm continues past the wrist towards the edge of the picture.
+      // Don't paint a guessed straight arm across the scene when segmentation sees the real one.
+      if (img && this.person) continue;
       const dx = P[0][0] - P[9][0], dy = P[0][1] - P[9][1];
       ctx.globalAlpha = 1;
       ctx.lineWidth = finger * 2.4;

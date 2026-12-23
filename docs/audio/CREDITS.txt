@@ -1,0 +1,13 @@
+Sound credits (all CC0 / public domain, no attribution required; credited as a courtesy)
+
+Kenney (www.kenney.nl) - Interface Sounds, Impact Sounds, RPG Audio - CC0
+  sfx/tap, select, pickup, drop, whoosh, pop, giggle, correct, wrong, warning, star, reward, sniff, munch
+
+OpenGameArt.org, CC0 uploads:
+  sfx/bite       - "Crunchy bite"
+  sfx/crunch1-6  - "Crunch sounds (cucumber)"
+  sfx/cheer      - "Cheers"
+  pets/*         - "Baby animals sounds pack" (meow, bark, peeps, squeal)
+  music/ukulele  - "Happy Ukelele Island Surfing Theme" by Tarush Singhal
+
+Files were converted to mono MP3 for browser compatibility.

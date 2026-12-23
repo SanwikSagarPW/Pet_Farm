@@ -49,6 +49,7 @@ export default defineConfig(({ mode, command }) => ({
     lightningcss: { targets: browserslistToTargets(browserslist(BROWSERS)) },
   },
   build: {
+    outDir: 'docs',
     target: ['es2020', 'chrome87', 'edge88', 'firefox78', 'safari15', 'ios15'],
     cssMinify: 'lightningcss',
     chunkSizeWarningLimit: 1300,

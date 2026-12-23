@@ -21,6 +21,7 @@ import { getAnimal, getFood } from '../game/content';
 import { useGame } from '../game/store';
 import type { Animal } from '../game/types';
 import { CameraRig, SurfaceRig, WebXRRig } from '../three/ARRigs';
+import { dragBus } from '../three/dragBus';
 import { Lights } from '../three/Environment';
 import { FeedingWorld } from '../three/FeedingWorld';
 import { Occluder } from '../three/Occluder';
@@ -36,13 +37,14 @@ interface SceneProps {
   xr: XRHandles | null;
   orientation: React.RefObject<OrientationTracker | null>;
   surface: React.RefObject<HTMLDivElement | null>;
+  dropRing: React.RefObject<HTMLDivElement | null>;
   petHeight: number;
   onPetHeight: (h: number) => void;
   placed: boolean;
 }
 
-function SceneContent({ animal, mode, xr, orientation, surface, petHeight, onPetHeight, placed }: SceneProps) {
-  const world = (interactive: boolean) => <FeedingWorld animal={animal} surface={surface} interactive={interactive} onPetHeight={onPetHeight} />;
+function SceneContent({ animal, mode, xr, orientation, surface, dropRing, petHeight, onPetHeight, placed }: SceneProps) {
+  const world = (interactive: boolean) => <FeedingWorld animal={animal} surface={surface} dropRing={dropRing} interactive={interactive} onPetHeight={onPetHeight} />;
   if (mode === 'webxr' && xr)
     return (
       <WebXRRig xr={xr} petHeight={petHeight} realHeightM={animal.realHeightM}>
@@ -70,6 +72,8 @@ export function FeedingScene() {
 
   const ar = useAR();
   const surface = useRef<HTMLDivElement>(null);
+  const dropRing = useRef<HTMLDivElement>(null);
+  const [controls, setControls] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const stopHands = useRef<(() => void) | null>(null);
   const [handsOn, setHandsOn] = useState(false);
@@ -127,7 +131,9 @@ export function FeedingScene() {
         if (!gl.current || !surface.current) throw new Error('renderer not ready');
         const h = await startWebXR(gl.current, surface.current);
         xrHandle = h;
-        h.session.addEventListener('end', () => void stopAR(), { once: true });
+        h.session.addEventListener('end', () => {
+          if (useAR.getState().mode === 'webxr') void stopAR();
+        }, { once: true });
         setXr(h);
       } else {
         stream.current = await startCamera(video.current!);
@@ -216,19 +222,20 @@ export function FeedingScene() {
   const needsPlacing = (ar.mode === 'webxr' || ar.mode === 'surface') && !ar.placed;
   const showFeedback = phase === 'feedback' && reactionDone && round.outcome;
   const showQuiz = phase === 'quiz' && round.question;
+  const playing = ar.status === 'running' && !needsPlacing && phase === 'feeding';
+  const dragging = ar.carry && ar.carry !== 'flying';
 
   let hint = '';
   if (ar.status === 'starting') hint = ar.message || 'Starting…';
   else if (ar.mode === 'webxr' && !ar.placed) hint = ar.surfaceFound ? 'Found it! Tap “Put pet here”.' : 'Move your phone slowly to find the floor.';
   else if (ar.mode === 'surface' && !ar.placed) hint = ar.surfaceFound ? 'Found a spot! Tap “Put pet here”.' : 'Point your phone down at the floor or a table.';
-  else if (phase === 'feeding' && !round.eaten)
-    hint = handsOn
-      ? food
-        ? `Pinch the ${food.name.toLowerCase()} with your fingers and move it to the bowl!`
-        : 'Pinch a food in the basket with your fingers!'
-      : food
-        ? `Drag the ${food.name.toLowerCase()} into the bowl!`
-        : 'Pick a food from the basket!';
+  else if (playing) {
+    if (ar.carry === 'ready') hint = 'Let go now!';
+    else if (dragging) hint = 'Move to the bowl';
+    else if (ar.carry === 'flying') hint = `Here you go, ${animal.name}!`;
+    else if (handsOn) hint = 'Pinch a food or tap it';
+    else hint = food ? 'Tap the bowl or drag' : 'Tap a food';
+  }
 
   return (
     <div className={`screen-in relative h-full overflow-hidden ${videoOn ? 'bg-black' : inAR ? '' : 'sky-bg'}`}>
@@ -264,6 +271,7 @@ export function FeedingScene() {
             xr={xr}
             orientation={orientation}
             surface={surface}
+            dropRing={dropRing}
             petHeight={petHeight}
             onPetHeight={setPetHeight}
             placed={ar.placed}
@@ -273,15 +281,21 @@ export function FeedingScene() {
 
       {/* Touch layer + all UI. Also the WebXR DOM-overlay root, so the same UI shows in AR. */}
       <div ref={surface} className="absolute inset-0 flex flex-col" style={{ touchAction: 'none' }}>
-        <header className="pointer-events-auto flex items-center gap-2 px-3 safe-top">
-          <IconButton label="Back to foods" onClick={() => go('foods')}>
+        <header data-ui className="pointer-events-auto flex shrink-0 items-center gap-2 px-3 safe-top">
+          <IconButton label="Back to foods" disabled={!!ar.carry || (phase === 'feedback' && !reactionDone)} onClick={() => go('foods')}>
             <Icon.Back />
           </IconButton>
           <div className="flex min-w-0 flex-1 items-center justify-center">
-            <span className="truncate rounded-full bg-white/95 px-4 py-2 font-display text-lg font-black shadow-pop">
-              {inAR && ar.mode ? MODE_INFO[ar.mode].title : `Feed ${animal.name}`}
+            <span role="status" className={`rounded-3xl px-3 py-2 text-center font-display text-lg leading-tight font-black shadow-pop ${ar.carry === 'ready' ? 'bg-sun' : 'bg-white/95'}`}>
+              {playing && handsOn && !ar.carry && <span aria-hidden>🤏 </span>}
+              {playing ? hint : inAR && ar.mode ? MODE_INFO[ar.mode].title : `Feed ${animal.name}`}
             </span>
           </div>
+          {playing && (
+            <IconButton label={controls ? 'Close pet controls' : 'Pet controls'} aria-expanded={controls} disabled={!!ar.carry} onClick={() => setControls(!controls)}>
+              {controls ? <Icon.Close /> : <Icon.Gear />}
+            </IconButton>
+          )}
         </header>
 
         {!inAR && ar.status !== 'starting' && (
@@ -307,23 +321,38 @@ export function FeedingScene() {
           </div>
         )}
 
-        {hint && !showFeedback && !showQuiz && (
+        {hint && !playing && !showFeedback && !showQuiz && (
           <div key={hint} data-ui className="pointer-events-auto pop-in mx-auto mt-3 flex max-w-[92%] items-center gap-2 rounded-3xl bg-white/95 py-2 pr-2 pl-4 shadow-soft">
             <p className="text-lg font-extrabold">{hint}</p>
           </div>
         )}
-        {handsOn && inAR && ar.status === 'running' && !needsPlacing && !showFeedback && !showQuiz && <HandTips pet={animal.name} />}
+        {handsOn && playing && controls && !ar.carry && <HandTips pet={animal.name} />}
+        {ar.mode === 'webxr' && xr && !xr.cameraAccess && support?.camera && !ar.carry && phase === 'feeding' && (
+          <Button className="mx-auto mt-2" size="md" onClick={async () => {
+            await xr.end();
+            await launch(['camera']);
+          }}>Use hand play</Button>
+        )}
         {handsLoading && !handsOn && inAR && ar.status === 'running' && (
           <p className="pop-in pointer-events-none mx-auto mt-2 rounded-full bg-white/95 px-4 py-1 text-sm font-bold shadow-soft">Getting hand magic ready… touch works too!</p>
         )}
 
-        <div className="flex-1" />
+        <div className="relative flex-1">
+          {playing && food && !ar.carry && !controls && (
+            <Button size="md" variant="sun" className="absolute top-2 left-1/2 -translate-x-1/2 short:top-1 land:left-3 land:translate-x-0" onClick={dragBus.feed}>
+              Feed {animal.name}
+            </Button>
+          )}
+          <div ref={dropRing} aria-hidden className={`pointer-events-none absolute top-0 left-0 rounded-full border-[5px] shadow-pop ${dragging ? '' : 'hidden'} ${ar.carry === 'ready' ? 'border-green-700 bg-leaf/40' : 'border-dashed border-white bg-sun/25'}`}>
+            <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-white px-3 py-1 font-display font-black shadow-pop">
+              {ar.carry === 'ready' ? <Icon.Check className="text-green-800" /> : 'Bowl'}
+            </span>
+          </div>
+        </div>
 
         {/* AR controls */}
-        {inAR && ar.status === 'running' && !showFeedback && !showQuiz && (
+        {inAR && ar.status === 'running' && needsPlacing && (
           <div data-ui className="pointer-events-auto mx-auto mb-2 flex flex-wrap items-center justify-center gap-2 px-3">
-            {needsPlacing && (
-              <>
                 {ar.mode === 'surface' && (
                   <div className="flex rounded-full bg-white/90 p-1 shadow-pop" role="group" aria-label="Where is your pet?">
                     {(['floor', 'table'] as const).map((h) => (
@@ -345,13 +374,11 @@ export function FeedingScene() {
                 <Button disabled={!ar.surfaceFound} onClick={() => useAR.getState().requestPlace()} sound="select">
                   Put pet here
                 </Button>
-              </>
-            )}
           </div>
         )}
 
-        {inAR && ar.status === 'running' && !needsPlacing && !showFeedback && !showQuiz && (
-          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 grid -translate-y-1/2 gap-1.5 rounded-[2rem] bg-white/80 p-1.5 shadow-soft ${ar.mode === 'camera' ? 'grid-cols-2 land:grid-cols-5' : 'grid-cols-1 land:grid-cols-6'}`}>
+        {playing && controls && !ar.carry && (
+          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 grid -translate-y-1/2 grid-cols-2 gap-1.5 rounded-[2rem] bg-white/95 p-1.5 shadow-soft ${ar.mode === 'camera' ? 'land:grid-cols-5' : 'land:grid-cols-6'}`}>
                 <IconButton label="Turn left" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ rotation: ar.rotation - 30 })}>
                   <Icon.Rotate style={{ transform: 'scaleX(-1)' }} />
                 </IconButton>
@@ -365,7 +392,10 @@ export function FeedingScene() {
                   <Icon.Plus />
                 </IconButton>
                 {(ar.mode === 'webxr' || ar.mode === 'surface') && (
-                  <IconButton label="Move pet" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ placed: false })}>
+                  <IconButton label="Move pet" variant="ghost" className="size-12!" onClick={() => {
+                    setControls(false);
+                    useAR.getState().set({ placed: false });
+                  }}>
                     <Icon.Move />
                   </IconButton>
                 )}
@@ -387,14 +417,6 @@ export function FeedingScene() {
                 <IconButton label="Reset" variant="ghost" className="size-12!" onClick={() => useAR.getState().set({ rotation: 0, sizeBoost: 1, offset: { x: 0, z: 0 } })}>
                   <Icon.Reset />
                 </IconButton>
-                        </div>
-        )}
-
-        {!inAR && phase === 'feeding' && !food && !round.eaten && (
-          <div className="pointer-events-none relative mx-auto h-0 w-full max-w-lg">
-            <div className="drag-hint absolute right-[38%] bottom-4">
-              <Icon.Hand size={46} />
-            </div>
           </div>
         )}
 
@@ -403,14 +425,13 @@ export function FeedingScene() {
             {showFeedback && round.outcome && <FeedbackPanel outcome={round.outcome} onNext={closeFeedback} />}
             {showQuiz && round.question && <QuizCard question={round.question} answer={round.answer} onAnswer={answerQuiz} onDone={finishRound} />}
           </div>
-        ) : (
+        ) : playing && (
           <FoodTray
             animalId={animal.id}
             selectedId={foodId}
-            disabled={!inAR || phase !== 'feeding' || !!round.eaten || needsPlacing}
+            disabled={ar.carry === 'flying'}
             onSelect={(id) => {
-              selectFood(id);
-              audio.play('select');
+              if (!useAR.getState().carry) selectFood(id);
             }}
           />
         )}

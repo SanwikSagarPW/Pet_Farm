@@ -1,20 +1,13 @@
 /* Offline-first cache.
    - Big or versioned files (hashed bundles, models, the vision runtime, audio, 3D files, icons):
      cache-first, never re-downloaded once stored – kind to slow and metered connections.
-   - Everything else (the HTML page, manifest): served from cache instantly and refreshed in the background. */
-const CACHE = 'feed-and-learn-v2';
+   - Navigations use the latest HTML so they don't refer to bundles removed on the next push. */
+const CACHE = `feed-and-learn-v3:${self.registration.scope}`;
 const IMMUTABLE = /\/(assets|models|mediapipe|audio|icons|ui)\/|\.(wasm|task|tflite|glb|gltf|ktx2|mp3|ogg|png|webp|svg|woff2?)$/;
 
 self.addEventListener('install', () => self.skipWaiting());
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
-  );
-});
+self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -31,8 +24,7 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => cached ?? Response.error());
-      // Serve the cached copy instantly; the fetch above still refreshes it in the background.
-      return cached ?? network;
+      return req.mode === 'navigate' ? network : cached ?? network;
     }),
   );
 });

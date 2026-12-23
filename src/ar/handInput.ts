@@ -8,16 +8,12 @@
  *    recognised from the 21 landmarks and published in `handState` / 'ar-gesture' events,
  *    so the pet can hop onto an open palm, follow a pointing finger, do tricks, nap, etc.
  */
-import { classifyHand, dist, fingerBend, type HandShape } from './gestures';
+import { classifyHand, dist, fingerBend, PinchLatch, reachEdge, type HandShape } from './gestures';
 import { onFrame, ORDER } from '../frameLoop';
 import { vision, type TrackedHand } from './vision';
 
 /** Pointer id used for real-hand input, so UI can tell a pinch from a finger touch. */
 export const HAND_POINTER_ID = 7001;
-const POINTER_ID = HAND_POINTER_ID;
-// Measured on real hands (3D ratio): pinched ≈ 0.10–0.15, relaxed or moving ≥ 0.34, open 0.5–0.9.
-const PINCH_ON = 0.24;
-const PINCH_OFF = 0.4;
 
 /** Live cursor state for the on-screen hand marker (read every frame, no React re-renders). */
 export const handCursor = { visible: false, x: 0, y: 0, pinching: false, closeness: 0, tips: [] as { x: number; y: number }[] };
@@ -54,27 +50,39 @@ export interface GestureDetail {
   y: number;
 }
 
-function primaryHand(hands: TrackedHand[]) {
-  // The biggest hand on screen is the closest one: that's the one playing.
-  return hands.reduce<TrackedHand | null>((best, h) => (!best || h.size > best.size ? h : best), null);
+function targetAt(x: number, y: number) {
+  const el = document.elementFromPoint(x, y);
+  const button = el?.closest('button');
+  if (button) return button;
+  // Include the gaps between cards and a little space above and below the basket.
+  for (const [dx, dy] of [[0, 22], [0, -48], [-6, 0], [6, 0]]) {
+    const item = document.elementFromPoint(x + dx, y + dy)?.closest('[data-food]:enabled');
+    if (item) return item;
+  }
+  return el;
 }
 
-function fire(type: string, x: number, y: number, target?: Element | null) {
-  const el = target ?? document.elementFromPoint(x, y);
+function fire(type: string, x: number, y: number, el: Element | null) {
   if (!el) return null;
-  const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: POINTER_ID, pointerType: 'touch', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 };
+  const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: HAND_POINTER_ID, pointerType: 'touch', isPrimary: true, button: 0, buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1 };
   el.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, init) : new MouseEvent(type, init));
   return el;
 }
 
 export function startHandInput() {
-  let pinching = false;
+  const latch = new PinchLatch();
+  let active: TrackedHand | undefined;
+  let hover: Element | null = null;
+  const highlight = (el: Element | null) => {
+    if (el === hover) return;
+    hover?.removeAttribute('data-hand-hover');
+    hover = el;
+    hover?.setAttribute('data-hand-hover', '');
+  };
   let downEl: Element | null = null;
   let downAt = { x: 0, y: 0, t: 0 };
   let moved = 0;
-  let last = { x: 0, y: 0, t: performance.now() };
   let cx = NaN, cy = NaN;
-  let prevT = performance.now();
   // Shape recognition is debounced: a new shape must be seen for a few frames in a row.
   let candidate: HandShape = 'none';
   let candidateFor = 0;
@@ -83,19 +91,22 @@ export function startHandInput() {
   // Wave: count left/right direction changes of an open hand.
   const wave = { dir: 0, anchor: 0, flips: [] as number[], cooldown: 0 };
   // Clap: two hands coming together quickly.
-  const clap = { far: 0, cooldown: 0 };
+  const clap = { far: -Infinity, cooldown: 0 };
 
   const emit = (type: GestureType, x: number, y: number) => window.dispatchEvent(new CustomEvent<GestureDetail>('ar-gesture', { detail: { type, x, y } }));
 
-  const release = (x: number, y: number) => {
-    if (!pinching) return;
-    pinching = false;
-    // Like a real finger, a pinch keeps talking to the element it started on (implicit capture).
-    const upEl = fire('pointerup', x, y, downEl);
-    const overEl = document.elementFromPoint(x, y);
-    // A short pinch without much movement is a tap.
-    if (downEl && moved < 28 && performance.now() - downAt.t < 700 && upEl && overEl && (overEl === downEl || downEl.contains(overEl))) fire('click', x, y, downEl);
+  const cancel = () => {
+    if (downEl) fire('pointercancel', cx, cy, downEl);
     downEl = null;
+    active = undefined;
+    latch.cancel();
+    highlight(null);
+    handCursor.visible = handCursor.pinching = handState.present = false;
+    handState.shape = candidate = firedShape = 'none';
+    handState.speed = handState.held = handState.still = candidateFor = 0;
+    palmPrev.x = cx = cy = NaN;
+    wave.flips.length = wave.dir = 0;
+    clap.far = -Infinity;
   };
 
   const palmOf = (h: TrackedHand) => {
@@ -109,61 +120,62 @@ export function startHandInput() {
 
   const loop = () => {
     const now = performance.now();
-    const dt = Math.min(0.1, Math.max(1e-3, (now - prevT) / 1000));
-    prevT = now;
+    const hands = vision.hands.filter((h) => now - h.seenAt < 500 && h.size >= 12);
+    // Keep ownership through size/order changes. Never let a second hand release a drag.
+    let h = hands.find((hand) => hand.id === active?.id);
+    if (active && (!h || h.seenAt - active.seenAt >= 500)) cancel();
+    h ??= hands.reduce<TrackedHand | undefined>((best, hand) => !best || hand.size > best.size ? hand : best, undefined);
+    if (!h || h === active) return;
+    const dt = active ? Math.min(0.3, Math.max(0.001, (h.seenAt - active.seenAt) / 1000)) : 0.033;
+    active = h;
     wave.cooldown -= dt;
     clap.cooldown -= dt;
 
     // Clap: both hands far apart, then palms meet within half a second.
-    const hands = vision.hands;
-    if (hands.length >= 2) {
+    if (hands.length >= 2 && !latch.closed && !hover) {
       const a = palmOf(hands[0]), b = palmOf(hands[1]);
       const s = (hands[0].size + hands[1].size) / 2;
       const d = dist(a, b) / Math.max(1, s);
       if (d > 1.8) clap.far = now;
       else if (d < 1.0 && now - clap.far < 500 && clap.cooldown <= 0) {
         clap.cooldown = 1;
-        clap.far = 0;
+        clap.far = -Infinity;
         emit('clap', (a.x + b.x) / 2, (a.y + b.y) / 2);
       }
     }
 
-    const h = primaryHand(hands);
-    if (!h) {
-      if (pinching) release(cx, cy);
-      handCursor.visible = false;
-      handState.present = false;
-      handState.shape = 'none';
-      handState.held = handState.still = 0;
-      candidate = firedShape = 'none';
-      palmPrev.x = NaN;
-      wave.flips.length = 0;
-      cx = cy = NaN;
+    const x = (h.pts[4].x + h.pts[8].x) / 2, y = (h.pts[4].y + h.pts[8].y) / 2;
+    if (x < -20 || y < -20 || x > window.innerWidth + 20 || y > window.innerHeight + 20) {
+      cancel();
       return;
     }
-    // Cursor sits between the thumb tip and the index tip, where things are "held".
-    const tx = (h.pts[4].x + h.pts[8].x) / 2, ty = (h.pts[4].y + h.pts[8].y) / 2;
-    // Glide between tracker updates, but catch up at once on fast moves (no rubber-band lag).
+    const tx = reachEdge(x, window.innerWidth, 36), ty = reachEdge(y, window.innerHeight, 88);
+    const indexCurled = h.world ? fingerBend(h.world, 0) > 2.1 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
+    const wasClosed = latch.closed;
+    const pinching = latch.sample(h.pinch, indexCurled);
+    // Opening fingers move the midpoint. Drop at the last held position, not the spread fingertips.
     const gap = Number.isNaN(cx) ? 0 : Math.hypot(tx - cx, ty - cy);
     const k = Math.min(1, 0.55 + gap / 60);
-    cx = Number.isNaN(cx) ? tx : cx + (tx - cx) * k;
-    cy = Number.isNaN(cy) ? ty : cy + (ty - cy) * k;
+    if (!wasClosed || (pinching && !latch.pending)) {
+      cx = Number.isNaN(cx) ? tx : cx + (tx - cx) * k;
+      cy = Number.isNaN(cy) ? ty : cy + (ty - cy) * k;
+    }
     handCursor.visible = true;
     handCursor.x = cx;
     handCursor.y = cy;
     handCursor.tips = [h.pts[4], h.pts[8]];
-    handCursor.closeness = Math.max(0, Math.min(1, (PINCH_OFF + 0.1 - h.pinch) / (PINCH_OFF + 0.1 - PINCH_ON)));
+    handCursor.closeness = Math.max(0, Math.min(1, (0.55 - h.pinch) / 0.27));
 
-    // In a fist the thumb can rest on the curled index finger: that is not a pinch.
-    const indexCurled = h.world ? fingerBend(h.world, 0) > 2.1 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
-    // Hysteresis: easy to start a pinch, and it doesn't flicker off while dragging.
-    if (!pinching && h.pinch < PINCH_ON && !indexCurled) {
-      pinching = true;
+    const target = wasClosed && pinching ? null : targetAt(cx, cy);
+    highlight(!pinching && target?.matches('button:enabled') ? target : null);
+    if (!wasClosed && pinching) {
       moved = 0;
       downAt = { x: cx, y: cy, t: now };
-      downEl = fire('pointerdown', cx, cy);
-    } else if (pinching && h.pinch > PINCH_OFF) {
-      release(cx, cy);
+      downEl = fire('pointerdown', cx, cy, target);
+    } else if (wasClosed && !pinching) {
+      fire('pointerup', cx, cy, downEl);
+      if (downEl && target === downEl && moved < 36 && now - downAt.t < 1000 && !downEl.hasAttribute('data-food')) fire('click', cx, cy, downEl);
+      downEl = null;
     } else if (pinching) {
       moved = Math.max(moved, Math.hypot(cx - downAt.x, cy - downAt.y));
       fire('pointermove', cx, cy, downEl);
@@ -184,20 +196,20 @@ export function startHandInput() {
     handState.speed += (speed - handState.speed) * 0.35;
     handState.still = handState.speed < 0.9 ? handState.still + dt : 0;
 
-    const raw: HandShape = pinching ? 'pinch' : classifyHand(h.pts, size, h.world);
+    const raw: HandShape = pinching ? 'pinch' : hover || latch.pending ? 'none' : classifyHand(h.pts, size, h.world);
     if (raw === candidate) candidateFor += dt;
     else {
       candidate = raw;
       candidateFor = 0;
     }
-    if (candidateFor > 0.12 && candidate !== handState.shape) {
+    if ((candidateFor > 0.12 || pinching || hover) && candidate !== handState.shape) {
       handState.shape = candidate;
       handState.held = 0;
     }
     handState.held += dt;
     // Shapes that mean something on their own fire once, after being held a moment.
     const s = handState.shape;
-    if (s !== firedShape && handState.held > 0.35 && (s === 'thumbsUp' || s === 'peace' || s === 'fist')) {
+    if (s === raw && s !== firedShape && handState.held > 0.35 && (s === 'thumbsUp' || s === 'peace' || s === 'fist')) {
       firedShape = s;
       emit(s, palm.x, palm.y);
     }
@@ -216,26 +228,21 @@ export function startHandInput() {
       }
     }
     while (wave.flips.length && now - wave.flips[0] > 1600) wave.flips.shift();
-    if (s !== 'open') wave.flips.length = 0;
+    if (s !== 'open' || raw !== 'open') wave.flips.length = wave.dir = 0;
     if (wave.flips.length >= 3 && wave.cooldown <= 0) {
       wave.flips.length = 0;
       wave.cooldown = 2.5;
       emit('wave', palm.x, palm.y);
     }
 
-    if (!pinching) {
-      const sp = Math.hypot(cx - last.x, cy - last.y) / Math.max(1e-3, (now - last.t) / 1000);
-      window.dispatchEvent(new CustomEvent<HandHoverDetail>('ar-hand', { detail: { x: h.pts[9].x, y: h.pts[9].y, speed: sp } }));
+    if (s === 'open' && raw === 'open') {
+      window.dispatchEvent(new CustomEvent<HandHoverDetail>('ar-hand', { detail: { x: h.pts[9].x, y: h.pts[9].y, speed: speed * size } }));
     }
-    last = { x: cx, y: cy, t: now };
   };
   const stop = onFrame(ORDER.hands, loop);
 
   return () => {
     stop();
-    if (pinching) release(cx, cy);
-    handCursor.visible = false;
-    handState.present = false;
-    handState.shape = 'none';
+    cancel();
   };
 }

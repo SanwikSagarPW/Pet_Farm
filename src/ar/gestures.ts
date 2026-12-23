@@ -36,8 +36,37 @@ export function pinchRatio(w: P3[]) {
   return dist3(w[4], w[8]) / Math.max(1e-4, dist3(w[0], w[9]));
 }
 
+// Require two different camera samples, not two renders of a single detection.
+export class PinchLatch {
+  closed = false;
+  pending = false;
+  private waitForOpen = false;
+
+  cancel() {
+    if (this.closed) this.waitForOpen = true;
+    this.closed = this.pending = false;
+  }
+
+  sample(ratio: number, curled: boolean) {
+    const open = ratio > 0.46 && !curled;
+    if (open) this.waitForOpen = false;
+    const change = this.closed ? open : ratio < 0.28 && !curled && !this.waitForOpen;
+    if (change && this.pending) {
+      this.closed = !this.closed;
+      this.pending = false;
+    } else this.pending = change;
+    return this.closed;
+  }
+}
+
+/** Leave room for the rest of the hand inside the camera, especially below the basket. */
+export function reachEdge(value: number, length: number, margin: number) {
+  const inset = Math.min(length * 0.2, margin);
+  return Math.max(1, Math.min(length - 2, (value - inset) * length / (length - 2 * inset)));
+}
+
 /** Recognise a static hand shape. `pts` are screen points (for "up"), `world` optional 3D landmarks. */
-export function classifyHand(pts: P[], size: number, world?: P3[] | null): Exclude<HandShape, 'pinch' | 'none'> {
+export function classifyHand(pts: P[], size: number, world?: P3[] | null): Exclude<HandShape, 'pinch'> {
   let ext: boolean[];
   let thumbOut: boolean;
   if (world && world.length === 21) {
@@ -54,8 +83,8 @@ export function classifyHand(pts: P[], size: number, world?: P3[] | null): Exclu
   const [index, middle, ring, pinky] = ext;
   const fingers = ext.filter(Boolean).length;
   if (fingers >= 4 || (fingers === 3 && thumbOut)) return 'open';
-  if (index && middle && !ring && !pinky) return 'peace';
+  if (index && middle && !ring && !pinky && dist(pts[8], pts[12]) > size * 0.16) return 'peace';
   if (index && !middle && !ring && !pinky) return 'point';
   if (fingers === 0 && thumbOut && pts[4].y < pts[5].y - size * 0.25) return 'thumbsUp';
-  return 'fist';
+  return fingers === 0 ? 'fist' : 'none';
 }

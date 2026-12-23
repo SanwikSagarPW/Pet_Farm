@@ -5,6 +5,7 @@
 @import '@fontsource/nunito-sans/400.css';
 @import '@fontsource/nunito-sans/600.css';
 @import '@fontsource/nunito-sans/700.css';
+@source not "../../docs";
 
 /* Short screens (small phones, any phone in landscape) and landscape phones. */
 @custom-variant short (@media (max-height: 600px));
@@ -75,6 +76,14 @@ button {
 .press:active {
   transform: translateY(3px) scale(0.97);
   box-shadow: none;
+}
+button[data-hand-hover] {
+  outline: 5px solid #236cc2;
+  outline-offset: 1px;
+}
+[data-basket] {
+  padding-left: max(4px, env(safe-area-inset-left));
+  padding-right: max(4px, env(safe-area-inset-right));
 }
 
 .no-scrollbar::-webkit-scrollbar {

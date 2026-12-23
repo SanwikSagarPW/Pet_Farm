@@ -1,7 +1,8 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
-import { handState, type GestureDetail, type HandHoverDetail } from '../ar/handInput';
+import { HAND_POINTER_ID, handState, type GestureDetail, type HandHoverDetail } from '../ar/handInput';
+import { useAR } from '../ar/arStore';
 import { audio } from '../audio/AudioEngine';
 import { getFood } from '../game/content';
 import { isInBowl } from '../game/FeedingSystem';
@@ -25,6 +26,7 @@ interface Props {
   animal: Animal;
   /** DOM element that receives touches on the 3D view (the transparent overlay). */
   surface: RefObject<HTMLElement | null>;
+  dropRing: RefObject<HTMLDivElement | null>;
   interactive: boolean;
   onPetHeight?: (h: number) => void;
 }
@@ -46,7 +48,7 @@ const ACT_MOOD: Record<Act, PetMood> = {
   greet: 'greet', spin: 'spin', beg: 'beg', sleep: 'sleep', cheer: 'excited',
 };
 
-export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Props) {
+export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeight }: Props) {
   const { gl, camera } = useThree();
   const root = useRef<THREE.Group>(null!);
   const petHolder = useRef<THREE.Group>(null!);
@@ -92,7 +94,10 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     look: new THREE.Vector3(),
     // Riding on the child's palm: k = 0 at home … 1 on the palm.
     palm: { on: false, k: 0, lost: 0, cool: 0, pos: new THREE.Vector3(), yaw: 0, fresh: true },
-    food: { mode: 'none' as FoodMode, id: '', pos: SPAWN.clone(), from: new THREE.Vector3(), t: 0, scale: 1, pointerId: -1 },
+    food: {
+      mode: 'none' as FoodMode, id: '', pos: SPAWN.clone(), from: new THREE.Vector3(), t: 0, scale: 1,
+      pointerId: -1, x: 0, y: 0, onStage: false,
+    },
   });
   const setAct = (a: Act) => {
     st.current.act = a;
@@ -115,7 +120,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       });
       setPet(m);
       onPetHeight?.(m.height);
-      setAct('select');
+      if (useGame.getState().phase === 'feeding') setAct('select');
       audio.petSound(animal.sound);
     });
     return () => {
@@ -166,7 +171,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
 
   useEffect(() => {
     const f = st.current.food;
-    if (f.mode === 'drag' && f.id === foodId) return;
+    if ((f.mode === 'drag' || f.mode === 'return') && f.id === foodId) return;
     if (f.mode === 'fly' || (f.mode === 'eaten' && !foodId)) return;
     showFood(foodId);
     if (foodId) {
@@ -226,10 +231,45 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
 
   const flyToBowl = () => {
     const f = st.current.food;
+    useAR.getState().set({ carry: 'flying' });
     f.mode = 'fly';
     f.from.copy(f.pos);
     f.t = 0;
     audio.play('whoosh');
+  };
+
+  // Aim in screen pixels: a small or steeply tilted AR bowl should still be easy to hit.
+  const aim = (x: number, y: number) => {
+    const center = toScreen(BOWL);
+    const bounds = dropRing.current?.parentElement?.getBoundingClientRect();
+    const radius = THREE.MathUtils.clamp(Math.min(window.innerWidth, window.innerHeight) * 0.18, 54, 84);
+    if (bounds) {
+      center.x = THREE.MathUtils.clamp(center.x, bounds.left + radius, bounds.right - radius);
+      center.y = THREE.MathUtils.clamp(center.y, bounds.top + radius, bounds.bottom - radius);
+    }
+    const f = st.current.food;
+    const inBowl = f.pointerId !== HAND_POINTER_ID && f.onStage && isInBowl(f.pos.x, f.pos.z, { x: BOWL.x, z: BOWL.z, radius: dropR });
+    if (dropRing.current && bounds) {
+      const style = dropRing.current.style;
+      style.width = style.height = `${2 * radius}px`;
+      style.transform = `translate(${center.x - radius - bounds.left}px, ${center.y - radius - bounds.top}px)`;
+    }
+    return Math.hypot(center.x - x, center.y - y) <= radius || inBowl;
+  };
+
+  const moveFood = (x: number, y: number) => {
+    const f = st.current.food;
+    f.x = x;
+    f.y = y;
+    if (f.pointerId === HAND_POINTER_ID) {
+      // Carry at the bowl's depth even above the horizon, where no floor ray can hit.
+      const depth = -root.current.localToWorld(hv.a.copy(BOWL)).applyMatrix4(activeCamera().matrixWorldInverse).z;
+      f.pos.copy(root.current.worldToLocal(screenToWorld(x, y, Math.max(0.1, depth), hv.b)));
+    } else {
+      const p = pointerOnStage(x, y);
+      f.onStage = !!p;
+      if (p) f.pos.set(p.x, LIFT, p.z);
+    }
   };
 
   useEffect(() => {
@@ -239,38 +279,33 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
 
     const onMove = (e: PointerEvent) => {
       if (f.mode !== 'drag' || e.pointerId !== f.pointerId) return;
-      const p = pointerOnStage(e.clientX, e.clientY);
-      if (p) f.pos.set(p.x, LIFT, p.z);
+      moveFood(e.clientX, e.clientY);
     };
     const onUp = (e: PointerEvent) => {
       if (f.mode !== 'drag' || e.pointerId !== f.pointerId) return;
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      if (e.type !== 'pointercancel' && isInBowl(f.pos.x, f.pos.z, { x: BOWL.x, z: BOWL.z, radius: dropR })) flyToBowl();
-      else {
-        f.mode = 'return';
-        f.from.copy(f.pos);
-        f.t = 0;
-        audio.play('drop');
+      if (e.type !== 'pointercancel' && canFeed()) {
+        moveFood(e.clientX, e.clientY);
+        if (aim(f.x, f.y)) return flyToBowl();
       }
+      useAR.getState().set({ carry: null });
+      f.mode = 'return';
+      f.from.copy(f.pos);
+      f.t = 0;
+      audio.play('drop');
     };
     const beginDrag = (pointerId: number, x: number, y: number) => {
       f.mode = 'drag';
       f.pointerId = pointerId;
       f.scale = 1;
-      const p = pointerOnStage(x, y);
-      if (p) f.pos.set(p.x, LIFT, p.z);
+      moveFood(x, y);
+      useAR.getState().set({ carry: pointerId === HAND_POINTER_ID ? 'hand' : 'touch' });
       st.current.prev.copy(f.pos);
       audio.play('pickup');
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
     };
 
     const onDown = (e: PointerEvent) => {
       // Ignore touches on UI (buttons, panels); everything else is the 3D view.
-      if (!(e.target instanceof Element) || !el.contains(e.target) || e.target.closest('button,a,input,label,[data-ui]')) return;
+      if (!canFeed() || !(e.target instanceof Element) || !el.contains(e.target) || e.target.closest('button,a,input,label,[data-ui]')) return;
       setRay(e.clientX, e.clientY);
       if (canFeed() && f.mode === 'spawn') {
         // When the stage is small (AR), food and bowl can be close on screen: pick the nearer one.
@@ -278,9 +313,11 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
         const dBowl = screenDistanceTo(BOWL, e.clientX, e.clientY);
         if (ray.intersectObject(foodHolder.current, true).length > 0 || (dFood < 70 && dFood <= dBowl)) return beginDrag(e.pointerId, e.clientX, e.clientY);
         // Tapping the bowl also feeds – easier for small hands.
-        if (ray.intersectObject(bowl, true).length > 0) return flyToBowl();
-        const onPet = ray.intersectObject(petHolder.current, true).length > 0;
-        if (!onPet && dBowl < 60) return flyToBowl();
+        if (e.pointerId !== HAND_POINTER_ID) {
+          if (ray.intersectObject(bowl, true).length > 0) return flyToBowl();
+          const onPet = ray.intersectObject(petHolder.current, true).length > 0;
+          if (!onPet && dBowl < 60) return flyToBowl();
+        }
       }
       if (f.mode === 'drag' || f.mode === 'fly') return;
       // Tap the pet: it giggles.
@@ -306,6 +343,9 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     };
 
     el.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     if (import.meta.env.DEV) {
       // Test hook (dev builds only): screen positions + state for automated tests.
       (window as unknown as { __feedLearn: unknown }).__feedLearn = {
@@ -318,10 +358,12 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       };
     }
     const unsub = dragBus.subscribe((id, x, y, pid) => {
-      if (!canFeed() || f.mode === 'fly') return;
+      if (!canFeed() || f.mode === 'fly' || f.mode === 'drag') return;
       if (useGame.getState().foodId !== id) useGame.getState().selectFood(id);
       if (f.id !== id) showFood(id);
       beginDrag(pid, x, y);
+    }, () => {
+      if (canFeed() && f.mode === 'spawn') flyToBowl();
     });
     return () => {
       el.removeEventListener('pointerdown', onDown);
@@ -339,7 +381,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     let strokes = 0;
     const onHand = (e: Event) => {
       const { x, y, speed } = (e as CustomEvent<HandHoverDetail>).detail;
-      if (!pet || speed < 180) return;
+      if (!pet || !canFeed() || useAR.getState().carry || speed < 180) return;
       const now = performance.now();
       setRay(x, y);
       if (ray.intersectObject(petHolder.current, true).length === 0) {
@@ -365,7 +407,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
   useEffect(() => {
     const onGesture = (e: Event) => {
       const { type, x, y } = (e as CustomEvent<GestureDetail>).detail;
-      if (!pet || !interactiveRef.current) return;
+      if (!pet || !canFeed() || useAR.getState().carry) return;
       const s = st.current;
       const fm = s.food.mode;
       if (type === 'wave') {
@@ -441,6 +483,8 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       holder.position.set(SPAWN.x, Math.abs(Math.sin(f.t * 3)) * 0.05, SPAWN.z);
       holder.rotation.set(0, holder.rotation.y + dt * 0.8, 0);
     } else if (f.mode === 'drag') {
+      const carry = aim(f.x, f.y) ? 'ready' : f.pointerId === HAND_POINTER_ID ? 'hand' : 'touch';
+      if (useAR.getState().carry !== carry) useAR.getState().set({ carry });
       holder.position.lerp(f.pos, Math.min(1, dt * 20));
       // Swing a little in the direction of movement, like it's really being carried.
       const vx = (holder.position.x - s.prev.x) / dt, vz = (holder.position.z - s.prev.z) / dt;
@@ -457,6 +501,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       if (k >= 1) {
         if (f.mode === 'return') {
           f.mode = 'spawn';
+          f.pos.copy(SPAWN);
           s.foodPulse = 0.6;
         } else {
           // Landed in the bowl!
@@ -465,6 +510,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
           audio.play('pop');
           fx.crumbs(new THREE.Vector3(BOWL.x, 0.12, BOWL.z), '#FFF5E6', 6, 0.5);
           const outcome = useGame.getState().dropFood(f.id);
+          useAR.getState().set({ carry: null });
           if (!outcome) f.mode = 'spawn';
           else {
             f.mode = 'eaten'; // sits in the bowl while the pet decides
@@ -598,7 +644,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     const cam = activeCamera();
     const rect = viewRect();
     pr.cool -= dt;
-    const playful = PLAYFUL.includes(s.act) && f.mode !== 'drag' && f.mode !== 'fly' && f.mode !== 'eaten';
+    const playful = canFeed() && PLAYFUL.includes(s.act) && f.mode !== 'drag' && f.mode !== 'fly' && f.mode !== 'eaten';
     if (!pr.on) {
       // Hold a flat open hand still for a moment and the pet hops on.
       if (pet && interactive && playful && pr.cool <= 0 && hs.present && hs.shape === 'open' && hs.still > 0.7 && hs.size > 40) {
@@ -640,7 +686,7 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
     ph.rotation.y = pr.yaw * ride;
 
     // Pointing finger: the pet watches it, and the world's butterfly flies over to it.
-    const pointing = hs.present && hs.shape === 'point';
+    const pointing = playful && hs.present && hs.shape === 'point';
     if (pointing) {
       const depth = root.current.getWorldPosition(hv.a).sub(cam.getWorldPosition(hv.c)).length() * 0.9;
       const tip = screenToWorld(hs.tip.x, hs.tip.y, depth, hv.b);
@@ -666,8 +712,15 @@ export function FeedingWorld({ animal, surface, interactive, onPetHeight }: Prop
       shadows.pet.scale.setScalar(pet.mouthForward * 1.1);
 
       // The pet on the palm is in front of the hand: keep it out of the hand cut-out.
-      occlusionHole.on = pr.k > 0.2;
-      if (occlusionHole.on) {
+      const carrying = f.mode === 'drag' && f.pointerId === HAND_POINTER_ID;
+      occlusionHole.on = carrying || pr.k > 0.2;
+      if (carrying) {
+        const pos = toScreen(holder.position);
+        occlusionHole.x = (pos.x - rect.left) / rect.width;
+        occlusionHole.y = (pos.y - rect.top) / rect.height;
+        occlusionHole.rx = 44 / rect.width;
+        occlusionHole.ry = 44 / rect.height;
+      } else if (occlusionHole.on) {
         const feet = ph.localToWorld(hv.a.set(0, 0, 0)).project(cam);
         const head = ph.localToWorld(hv.b.set(0, pet.height, 0)).project(cam);
         const fy = (1 - feet.y) / 2, hy = (1 - head.y) / 2;

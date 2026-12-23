@@ -9,6 +9,7 @@ interface ARState {
   /** A surface is under the reticle. */
   surfaceFound: boolean;
   placed: boolean;
+  carry: 'hand' | 'touch' | 'ready' | 'flying' | null;
   rotation: number;
   sizeBoost: number;
   offset: { x: number; z: number };
@@ -26,6 +27,7 @@ const initial = {
   message: '',
   surfaceFound: false,
   placed: false,
+  carry: null,
   rotation: 0,
   sizeBoost: 1,
   offset: { x: 0, z: 0 },

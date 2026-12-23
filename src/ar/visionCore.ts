@@ -24,6 +24,7 @@ export interface RawHand {
 }
 
 export interface VisionResult {
+  error?: string;
   w: number;
   h: number;
   /** null = hands were not checked on this frame. */
@@ -41,7 +42,6 @@ export function createVisionCore() {
   let seg: ImageSegmenter | null = null;
   let hl: HandLandmarker | null = null;
   let ts = 0;
-  let personIsZero: boolean | null = null;
   let smooth: Float32Array | null = null;
   let mw = 0, mh = 0;
   let delegates = '';
@@ -57,7 +57,7 @@ export function createVisionCore() {
         const makeHands = (delegate: 'GPU' | 'CPU') =>
           HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.handModel, delegate }, runningMode: 'VIDEO', numHands: m.hands, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
         const makeSeg = (delegate: 'GPU' | 'CPU') =>
-          ImageSegmenter.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.segModel, delegate }, runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: true });
+          ImageSegmenter.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.segModel, delegate }, runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false });
         // GPU where possible; each model falls back to the CPU on its own.
         hl = await makeHands('GPU').then((x) => ((delegates = 'hands:GPU'), x)).catch(() => makeHands('CPU').then((x) => ((delegates = 'hands:CPU'), x)));
         if (m.segment)
@@ -76,25 +76,10 @@ export function createVisionCore() {
   function segment(image: ImageBitmap | ImageData): Uint8Array | null {
     const res = seg!.segmentForVideo(image, nextTs());
     const conf = res.confidenceMasks?.[0];
-    const cat = res.categoryMask;
-    if (!conf) {
-      cat?.close();
-      return null;
-    }
+    if (!conf) return null;
+    // The bundled single-channel selfie model outputs person probability directly.
     const c = conf.getAsFloat32Array();
-    // Work out once which way round the model's confidence is (person or background).
-    if (personIsZero === null && cat) {
-      const k = cat.getAsUint8Array();
-      let sum = 0, n = 0;
-      for (let i = 0; i < k.length; i += 7)
-        if (k[i] === 0) {
-          sum += c[i];
-          n++;
-        }
-      if (n > 200) personIsZero = sum / n > 0.5;
-    }
-    const invert = personIsZero === false;
-    if (!smooth || smooth.length !== c.length) {
+    if (!smooth || mw !== conf.width || mh !== conf.height) {
       smooth = new Float32Array(c.length);
       mw = conf.width;
       mh = conf.height;
@@ -106,7 +91,7 @@ export function createVisionCore() {
     lastSeg = now;
     let covered = 0;
     for (let i = 0; i < c.length; i++) {
-      const p = invert ? 1 - c[i] : c[i];
+      const p = c[i];
       // Temporal smoothing that follows big changes at once (no ghost trails when people move)
       // but calms the small frame-to-frame flicker along the edges.
       const d = Math.abs(p - smooth[i]);
@@ -119,7 +104,6 @@ export function createVisionCore() {
     }
     person = covered > c.length * 0.004;
     conf.close();
-    cat?.close();
     return out;
   }
 

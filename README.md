@@ -23,26 +23,32 @@ motion sensors and WebXR on secure pages. On a phone, open the `Network` address
 terminal and accept the certificate warning.
 
 ```bash
-npm run build     # validates content, type-checks, builds to dist/
+npm run build     # validates content, type-checks, builds to docs/
 npm run preview   # serve the production build
-npm test          # unit tests (feeding rules, learning, progress)
+npm test          # unit tests (feeding rules, learning, progress, hand controls)
 npm run validate  # check all JSON content only
 ```
 
-Deploy `dist/` to any static HTTPS host (GitHub Pages, Netlify, Cloudflare Pages, …). The build
+Deploy `docs/` to any static HTTPS host (GitHub Pages, Netlify, Cloudflare Pages, …). The build
 uses relative paths, so it also works from a sub-folder.
 
-### GitHub Pages (automatic)
+### GitHub Pages from main (no custom Actions workflow)
 
-`.github/workflows/deploy.yml` tests, builds and deploys on every push to `main`.
-One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-The game is then live at `https://<user>.github.io/<repo>/` (HTTPS, so camera and AR work).
+One-time setup: **Settings → Pages → Build and deployment → Source: Deploy from a branch**.
+Choose **main** and **/docs**, then **Save**. Open `https://sanwiksagarpw.github.io/Pet_Farm/` on the phone.
+
+For each release run `npm test` and `npm run build` locally, then commit the source changes
+and the entire regenerated `docs/` folder together (including deleted bundles) and push to `main`.
+Pages serves those files directly; it does not compile the TypeScript. Do not edit `docs/` by hand.
 
 ## How to play
 
-1. **Pick a pet** → 2. **Tap foods** to learn about them → 3. **Drag** a food from the basket
-(swipe it up) or from the scene into the bowl – or just tap the bowl → 4. Watch the pet react and
-hear why → 5. Answer one quick question → 6. Collect up to **3 stars**.
+1. **Pick a pet** and tap foods to learn about them, or go straight to the pet.
+2. **Hand play:** aim the ring at a basket card. When it has a blue outline, pinch thumb and index
+   finger together. Keep them together, move to the bowl, then open them at **Let go now!**
+3. **Touch:** tap a food, then **Feed** or the bowl. You can also swipe food up and drop it in the ring.
+   Swipe sideways or use the arrows to see more foods. The gear opens the pet controls and trick tips.
+4. Watch the pet react, answer a quick question and collect up to **3 stars**.
 
 ## AR modes (all free, no printed marker needed)
 
@@ -51,7 +57,6 @@ hear why → 5. Answer one quick question → 6. Collect up to **3 stars**.
 | **Real AR** | Android Chrome (ARCore) | WebXR hit-test finds any flat surface (floor, table, rug); the pet area is anchored and stays put as you walk around. |
 | **Floor AR** | iPhone/iPad Safari and any phone with motion sensors | Point at the floor or a table and place the pet. Uses the gyroscope, so the pet stays put when you turn the phone; walking around is not tracked (iOS gives web pages no surface detection). Choose **Floor** or **Table** for the right size. |
 | **Camera Play** | Any device with a camera | Pet shown over the camera picture, moved with buttons. Clearly labelled as not world-tracked. |
-| **3D mode** | Everywhere | Full game without camera. Always available. |
 
 The game picks only modes the device supports and falls back automatically (e.g. no motion
 sensors → Camera Play). In every AR mode the pet gets its own **pet area**: grass patch, fence,
@@ -158,16 +163,16 @@ All vision runs on the device using MediaPipe (Apache-2.0): a selfie segmenter a
 - **Works everywhere:** the models (`public/models`) and the WASM runtime (copied from `node_modules` into `mediapipe/` at build time) come from the game's own site, with the CDN as a backup. The service worker keeps them, so hands work offline and behind CDN blocks. On good connections they are stored in the background after the first visit. On slow ones they load when AR starts ("Getting hand magic ready…", touch works meanwhile), and loading retries when the connection comes back.
 - **Every device:** the models run in a Web Worker (`vision.worker.ts`). On browsers without module workers the same code (`visionCore.ts`) runs on the main thread at a gentler rate. How hard they work depends on the device tier (see Performance notes); the weakest devices skip the person mask but keep hands. GPU is used when possible, with CPU fallback per model.
 
-- **Occlusion and edges:** the person mask is smoothed over time (and follows fast moves without trails), then combined with an exact hand shape drawn from the hand landmarks. It is applied inside the 3D render (`src/three/Occluder.tsx`) with joint bilateral upsampling guided by the full-resolution camera picture, so the cut-out snaps to the real outline of hair, shoulders and fingers. Pixels away from any edge skip the filter.
-- **Play with real hands** (`src/ar/handInput.ts`): pinch your thumb and index finger to press. Pinch a food in the basket, move it to the bowl and let go to feed. Pinch-tap props, buttons and quiz answers. Wave an open hand over the pet to pet it. An on-screen ring follows your fingertips.
-- **Accurate fingers:** the hand model sees frames up to 640 px (480 px on phones). Each hand keeps its own track and smoothing filter, matched by position and left/right, so two hands never swap. A One Euro filter is tuned to stay still without jitter and keep up with fast moves without lag. Pinch and finger shapes use MediaPipe's 3D world landmarks: joint angles and true 3D distances, so tilting or turning the hand doesn't change them. Pinch thresholds were tuned on real hands (pinched ≈ 0.1–0.15, open ≥ 0.5).
+- **Occlusion and edges:** the smoothed person mask is combined with tapered fingers drawn from hand landmarks. On hand-only devices the mask follows the camera aspect ratio. With a camera guide, `src/three/Occluder.tsx` refines the edges against the camera colours.
+- **Play with real hands** (`src/ar/handInput.ts`): the ring reaches screen edges before the fingers leave the camera frame. Pinch to grab a food immediately or press buttons, props and quiz answers. Wave an open hand over the pet to pet it.
+- **Tracking:** each hand has its own position filter. The cursor stays with the same track during a drag. Pinches use 3D finger bends and distances when available, with distinct close/open thresholds and confirmation across camera frames. Losing tracking cancels the drag instead of feeding. Show an open hand before trying again.
 - **Hand tricks** (`src/ar/gestures.ts` recognises the hand shape, `handInput.ts` the motion):
   - Hold a flat open hand still: the pet hops onto your palm and rides along. Close your hand or take it away and it hops back down.
   - Wave: the pet waves back. (Stroking back and forth on the pet itself is petting.)
   - Thumbs up: a happy twirl. Peace sign: the pet sits up and begs.
   - Point: the pet watches your finger and the world's butterfly flies over to it.
   - Clap: every prop in the world plays at once. Fist: nap time (tap or pet it to wake it up).
-- **WebXR phones:** the game asks for `camera-access` so hands and people work in full AR too; if the phone doesn't grant it, touch is used.
+- **WebXR phones:** the game asks for `camera-access` so hands and people work in full AR too. If it isn't granted, use touch or choose **Use hand play** to switch to Camera Play when available.
 
 ## Floor detection
 

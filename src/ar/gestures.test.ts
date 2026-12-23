@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyHand, pinchRatio, type P3 } from './gestures';
+import { classifyHand, PinchLatch, pinchRatio, reachEdge, type P3 } from './gestures';
 
 /** Synthetic upright hand (wrist at the bottom), in px. */
 function hand(fingers: [boolean, boolean, boolean, boolean], thumb: 'tucked' | 'out' | 'up') {
@@ -32,6 +32,38 @@ describe('classifyHand', () => {
 
   it('does not mistake a sideways thumb on a closed hand for a thumbs up', () => {
     expect(hand([false, false, false, false], 'out')).toBe('fist');
+  });
+
+  it('does not turn an ambiguous pose into a nap command', () => {
+    expect(hand([false, true, true, false], 'tucked')).toBe('none');
+    expect(hand([true, true, true, false], 'tucked')).toBe('none');
+  });
+});
+
+describe('mobile hand controls', () => {
+  it('ignores curled fingers and single glitches on both sides of a pinch', () => {
+    const latch = new PinchLatch();
+    const sample = (gap: number) => latch.sample(gap, false);
+    expect([latch.sample(0.1, true), latch.sample(0.1, true)]).toEqual([false, false]);
+    expect([0.1, 0.4, 0.2, 0.18].map(sample)).toEqual([false, false, false, true]);
+    expect([0.6, 0.32, 0.48, 0.55].map(sample)).toEqual([true, true, true, false]);
+  });
+
+  it('keeps the middle aligned and reaches the basket before fingertips leave the frame', () => {
+    for (const height of [320, 844]) {
+      expect(reachEdge(height / 2, height, 88)).toBeCloseTo(height / 2);
+      expect(reachEdge(height - 90, height, 88)).toBeGreaterThan(height - 50);
+      expect(reachEdge(-5, height, 88)).toBeGreaterThan(0);
+      expect(reachEdge(height + 5, height, 88)).toBeLessThan(height);
+    }
+  });
+
+  it('does not grab again after losing tracking until fingers open', () => {
+    const latch = new PinchLatch();
+    const sample = (gap: number) => latch.sample(gap, false);
+    expect([0.1, 0.1].map(sample)).toEqual([false, true]);
+    latch.cancel();
+    expect([0.1, 0.1, 0.6, 0.1, 0.1].map(sample)).toEqual([false, false, false, false, true]);
   });
 });
 
