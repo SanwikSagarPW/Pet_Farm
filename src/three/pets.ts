@@ -61,8 +61,15 @@ export interface PetRig {
 const S = geo.sphere;
 type V3 = [number, number, number];
 
+const eyes = new Map<number, THREE.Mesh>();
 function eye(pos: V3, r: number) {
-  return mergeParts(pivot(pos, mesh(S(), '#2E2520', [0, 0, 0], r), mesh(S(10), '#FFFFFF', [r * 0.35, r * 0.4, r * 0.75], r * 0.32)));
+  let e = eyes.get(r);
+  if (!e) {
+    e = mergeParts(pivot([0, 0, 0], mesh(S(), '#2E2520', [0, 0, 0], r), mesh(S(10), '#FFFFFF', [r * 0.35, r * 0.4, r * 0.75], r * 0.32))).children[0] as THREE.Mesh;
+    e.geometry.userData.shared = true;
+    eyes.set(r, e);
+  }
+  return pivot(pos, new THREE.Mesh(e.geometry, e.material));
 }
 
 function blush(pos: V3, r: number) {

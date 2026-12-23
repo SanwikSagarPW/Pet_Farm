@@ -9,6 +9,13 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
+// The game was updated while this tab was open and a screen's old code is gone: load the new version, once.
+window.addEventListener('vite:preloadError', () => {
+  if (sessionStorage.getItem('reloaded')) return;
+  sessionStorage.setItem('reloaded', '1');
+  location.reload();
+});
+
 // Cache the game after the first visit so later loads are instant, even on a slow or offline connection.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined));

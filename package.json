@@ -8,7 +8,8 @@
     "build": "npm run validate && tsc --noEmit -p . && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "validate": "node scripts/validate-content.mjs"
+    "validate": "node scripts/validate-content.mjs",
+    "smooth-foods": "node scripts/smooth-foods.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { quality } from '../quality';
-import { bakeMesh, type BakedMesh, type BakeRegion, type BakeSpec } from './petBake';
+import { bakeMesh, packMesh, type PackedMesh, type BakeRegion, type BakeSpec } from './petBake';
 import { vivid } from './toon';
 
 /**
@@ -120,38 +120,54 @@ function toSpec(root: THREE.Object3D, s: Sculpt, cell: number): BakeSpec {
   };
 }
 
-let worker: Worker | null = null;
+interface Baker {
+  worker: Worker;
+  jobs: Map<number, { spec: BakeSpec; done: (m: PackedMesh) => void }>;
+}
+
+/** Pets are built side by side on spare cores; one core stays free for the page and one for the GPU driver. */
+const MAX_BAKERS = Math.max(1, Math.min(3, (typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency || 4) - 2));
+let bakers: Baker[] = [];
 let nextId = 0;
 let idle = 0;
-const jobs = new Map<number, { spec: BakeSpec; done: (m: BakedMesh) => void }>();
 
 /** Browsers without module workers: do the job here instead. */
-function workerFailed() {
-  worker?.terminate();
-  worker = null;
-  for (const j of jobs.values()) j.done(bakeMesh(j.spec));
-  jobs.clear();
+function bakerFailed(b: Baker) {
+  b.worker.terminate();
+  bakers = bakers.filter((x) => x !== b);
+  for (const j of b.jobs.values()) j.done(packMesh(bakeMesh(j.spec)));
+  b.jobs.clear();
+}
+
+function newBaker(): Baker {
+  const b: Baker = { worker: new Worker(new URL('./petBake.worker.ts', import.meta.url), { type: 'module' }), jobs: new Map() };
+  b.worker.onerror = () => bakerFailed(b);
+  b.worker.onmessage = (e: MessageEvent<{ id: number; mesh: PackedMesh }>) => {
+    b.jobs.get(e.data.id)?.done(e.data.mesh);
+    b.jobs.delete(e.data.id);
+    if (bakers.some((x) => x.jobs.size)) return;
+    // All pets built: give the memory back.
+    clearTimeout(idle);
+    idle = window.setTimeout(() => {
+      bakers.forEach((x) => x.worker.terminate());
+      bakers = [];
+    }, 5000);
+  };
+  bakers.push(b);
+  return b;
 }
 
 function runBake(spec: BakeSpec) {
-  return new Promise<BakedMesh>((done) => {
-    const id = nextId++;
-    jobs.set(id, { spec, done });
+  return new Promise<PackedMesh>((done) => {
     clearTimeout(idle);
     try {
-      if (!worker) {
-        worker = new Worker(new URL('./petBake.worker.ts', import.meta.url), { type: 'module' });
-        worker.onerror = workerFailed;
-        worker.onmessage = (e: MessageEvent<{ id: number; mesh: BakedMesh }>) => {
-          jobs.get(e.data.id)?.done(e.data.mesh);
-          jobs.delete(e.data.id);
-          // All pets built: give the memory back.
-          if (!jobs.size) idle = window.setTimeout(() => (worker?.terminate(), (worker = null)), 5000);
-        };
-      }
-      worker.postMessage({ id, spec });
+      const free = bakers.find((b) => !b.jobs.size);
+      const b = free ?? (bakers.length < MAX_BAKERS ? newBaker() : bakers.reduce((x, y) => (y.jobs.size < x.jobs.size ? y : x)));
+      const id = nextId++;
+      b.jobs.set(id, { spec, done });
+      b.worker.postMessage({ id, spec });
     } catch {
-      workerFailed();
+      done(packMesh(bakeMesh(spec)));
     }
   });
 }
@@ -164,17 +180,19 @@ export function bakeSculpt(key: string, root: THREE.Object3D, s: Sculpt): Promis
   if (!hit) {
     hit = runBake(toSpec(root, s, quality.petCell)).then((m) => {
       const g = new THREE.BufferGeometry();
-      const set = (name: string, array: Float32Array | Uint16Array, size: number) => g.setAttribute(name, new THREE.BufferAttribute(array, size));
+      const set = (name: string, array: THREE.TypedArray, size: number, normalized = false) => g.setAttribute(name, new THREE.BufferAttribute(array, size, normalized));
       set('position', m.position, 3);
-      set('normal', m.normal, 3);
-      set('color', m.color, 3);
+      set('normal', m.normal, 4, true);
+      set('color', m.color, 4, true);
       set('aFurLen', m.furLen, 1);
-      set('aFeather', m.feather, 1);
-      set('aFC', m.fCenter, 3);
-      set('aFR', m.fRad, 3);
       set('skinIndex', m.skinIndex, 4);
-      set('skinWeight', m.skinWeight, 4);
-      g.setIndex(new THREE.BufferAttribute(m.position.length / 3 < 65536 ? new Uint16Array(m.index) : m.index, 1));
+      set('skinWeight', m.skinWeight, 4, true);
+      if (m.feather && m.fCenter && m.fRad) {
+        set('aFeather', m.feather, 1);
+        set('aFC', m.fCenter, 3);
+        set('aFR', m.fRad, 3);
+      }
+      g.setIndex(new THREE.BufferAttribute(m.index, 1));
       g.computeBoundingSphere();
       g.computeBoundingBox();
       g.userData.shared = true;

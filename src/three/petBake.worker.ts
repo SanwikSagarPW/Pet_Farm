@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
-import { bakeMesh, type BakeSpec } from './petBake';
+import { bakeMesh, packMesh, type BakeSpec } from './petBake';
 
 self.onmessage = (e: MessageEvent<{ id: number; spec: BakeSpec }>) => {
-  const mesh = bakeMesh(e.data.spec);
-  self.postMessage({ id: e.data.id, mesh }, Object.values(mesh).map((a) => a.buffer));
+  const mesh = packMesh(bakeMesh(e.data.spec));
+  self.postMessage({ id: e.data.id, mesh }, Object.values(mesh).flatMap((a) => (a ? [a.buffer] : [])));
 };

@@ -18,7 +18,8 @@ export const occlusionHole = { on: false, x: 0.5, y: 0.5, rx: 0.1, ry: 0.1 };
  * Edges: the mask is low resolution (~256 px), so it is upsampled with a joint bilateral
  * filter guided by the full-resolution camera picture – mask samples whose colour matches
  * this pixel count more – which snaps the cut-out to the real outline of hair, shoulders and
- * fingers instead of a blurry blob. Pixels far from any edge skip the work entirely.
+ * fingers instead of a blurry blob. Pixels far from any edge skip the work entirely, and only the
+ * part of the screen that has a person or hand in it is drawn at all.
  */
 export function Occluder() {
   const radius = quality.tier === 'high' ? 2 : 1;
@@ -36,10 +37,12 @@ export function Occluder() {
         uOffset: { value: new THREE.Vector2() },
         uTexel: { value: new THREE.Vector2(1 / 256, 1 / 256) },
         uHole: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },
+        uRect: { value: new THREE.Vector4(0, 0, 1, 1) },
       },
       vertexShader: /* glsl */ `
+        uniform vec4 uRect;
         varying vec2 vUv;
-        void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+        void main() { vUv = mix(uRect.xy, uRect.zw, uv); gl_Position = vec4(vUv * 2.0 - 1.0, 0.0, 1.0); }`,
       fragmentShader: /* glsl */ `
         uniform sampler2D tMask, tGuide;
         uniform float uGuide;
@@ -150,6 +153,14 @@ export function Occluder() {
     mat.uniforms.uGuide.value = guide.current && video && video.readyState >= 2 ? 1 : 0;
     mat.uniforms.uScale.value.set(vision.uvScale[0], vision.uvScale[1]);
     mat.uniforms.uOffset.value.set(vision.uvOffset[0], vision.uvOffset[1]);
+    // Where that part of the camera picture is on screen, with room for the edge filter.
+    const [x0, y0, x1, y1] = vision.bounds;
+    const px = (radius * 1.5 + 2) * mat.uniforms.uTexel.value.x, py = (radius * 1.5 + 2) * mat.uniforms.uTexel.value.y;
+    const [sx, sy] = vision.uvScale, [ox, oy] = vision.uvOffset;
+    const clamp = THREE.MathUtils.clamp;
+    const left = clamp((x0 - px - ox) / sx, 0, 1), right = clamp((x1 + px - ox) / sx, 0, 1), top = clamp((y0 - py - oy) / sy, 0, 1), bottom = clamp((y1 + py - oy) / sy, 0, 1);
+    mesh.visible = right > left && bottom > top;
+    mat.uniforms.uRect.value.set(left, 1 - bottom, right, 1 - top);
     const h = occlusionHole;
     mat.uniforms.uHole.value.set(h.x, h.y, h.on ? h.rx : 0, h.on ? h.ry : 1);
   });

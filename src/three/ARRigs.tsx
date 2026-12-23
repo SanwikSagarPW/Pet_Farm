@@ -58,7 +58,7 @@ export function WebXRRig({ xr, petHeight, realHeightM, children }: { xr: XRHandl
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
     quad.frustumCulled = false;
     scene.add(quad);
-    return { rt, mat, scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), buf: new Uint8Array(0) };
+    return { rt, mat, scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
   }, []);
   useEffect(() => () => (grab.rt.dispose(), grab.mat.dispose()), [grab]);
 
@@ -192,19 +192,21 @@ export function WebXRRig({ xr, petHeight, realHeightM, children }: { xr: XRHandl
       const tex = view?.camera && (gl.xr as unknown as { getCameraTexture?: (c: unknown) => THREE.Texture | undefined }).getCameraTexture?.(view.camera);
       if (view?.camera && tex) {
         const tw = Math.min(480, vision.frameSize), th = Math.round((tw * view.camera.height) / view.camera.width);
-        if (grab.rt.width !== tw || grab.rt.height !== th) {
-          grab.rt.setSize(tw, th);
-          grab.buf = new Uint8Array(tw * th * 4);
-        }
+        if (grab.rt.width !== tw || grab.rt.height !== th) grab.rt.setSize(tw, th);
         grab.mat.uniforms.tCam.value = tex;
         const prev = gl.getRenderTarget();
         gl.xr.enabled = false; // render the quad with our own camera, not the XR one
         gl.setRenderTarget(grab.rt);
         gl.render(grab.scene, grab.cam);
-        gl.readRenderTargetPixels(grab.rt, 0, 0, tw, th, grab.buf);
+        // Copied out in the background: waiting for the GPU here would hold up the AR picture.
+        const deliver = vision.beginFrame();
+        const pixels = new Uint8Array(tw * th * 4);
+        gl.readRenderTargetPixelsAsync(grab.rt, 0, 0, tw, th, pixels).then(
+          () => deliver(new ImageData(new Uint8ClampedArray(pixels.buffer), tw, th)),
+          () => deliver(null),
+        );
         gl.setRenderTarget(prev);
         gl.xr.enabled = true;
-        vision.pushImage(new ImageData(new Uint8ClampedArray(grab.buf), tw, th));
       }
     }
   });

@@ -73,6 +73,7 @@ exactly what is missing.
 2. Add one rule **per animal** in `src/data/feedingRules.json` → `rules.<animalId>.<foodId>`
    with `class` (`STAPLE` | `SUITABLE` | `LIMITED` | `UNSAFE`), `say` (pet's words), `why` and `sources`.
 3. Model: put a `.glb` in `public/models/foods/` and set `"model": { "glb": "/models/foods/banana.glb" }`.
+   Run `npm run smooth-foods` once to round it ahead of time (otherwise phones do it while loading).
    Without a GLB the food gets a coloured placeholder shape automatically.
 
 "Super powers" (nutrients the food is rich in) are calculated from the numbers – nothing to curate.
@@ -89,9 +90,17 @@ Add to `src/data/challenges.json`. `tags` decide when it is asked: `food:<id>`,
 `nutrient:<key>` (e.g. `nutrient:fiber_g`), `animal:<id>`, `class:LIMITED`, `safety`.
 
 ### Compress models
+Run `npm run smooth-foods` after adding a food GLB: it rounds the shape and packs the numbers
+(`KHR_mesh_quantization`), which needs no decoder on the phone. For big animal models with their own textures:
 ```bash
 npx @gltf-transform/cli optimize in.glb out.glb --compress draco --texture-compress ktx2
 ```
+
+### Images and sound
+- **Icons** are 64×64 white PNGs with 16 levels of transparency; the game tints them.
+- **Food colours** come from one shared 64×64 palette, `public/models/food/Textures/colormap.png`. If you copy in the
+  original 512×512 Kenney file again, shrink it by averaging 8×8 blocks so neighbouring colours don't mix.
+- **Music** is 32 kbps mono MP3 at 22.05 kHz, the rate the game plays it at. GitHub Pages doesn't compress MP3s, so keep it small.
 
 ## Project structure
 
@@ -105,7 +114,7 @@ src/
   three/      3D: procedural pets/foods, pet area, feeding stage, AR rigs, thumbnails
   audio/      CC0 music + sound effects played with Web Audio (files in public/audio, credits in CREDITS.txt)
   data/       animals.json, foods.json, feedingRules.json, challenges.json
-scripts/      validate-content.mjs
+scripts/      validate-content.mjs, smooth-foods.mjs
 ```
 
 ## Performance notes
@@ -115,9 +124,12 @@ Phones come first: all workload settings live in `src/quality.ts`.
 - **Device tiers:** `low`, `mid` and `high` set pixel ratio, mesh detail, fur layers, camera size and vision rate. Phones and tablets never get `high`, whatever their specs say, and budget phones are recognised by their graphics chip. `low` runs at a steady 30 fps, and its 3D cards are drawn once and then hold still, so menus use no GPU at all. Add `?quality=low` (or `mid`, `high`) to the address to test a tier.
 - **Governor** (`src/three/PerfGovernor.tsx`): if frames keep arriving late, it lowers resolution, then fur layers and edge sharpening, then settles on a steady 30 fps. It never steps back up, so the picture doesn't flicker between settings.
 - **One loop** (`src/frameLoop.ts`): vision, gestures, cursor, 3D and cards share a single `requestAnimationFrame` loop in a fixed order, capped at 60 fps. In WebXR the AR clock drives it.
-- **Pets:** meshes are built in a Web Worker (`petBake.worker.ts`). Colour noise is baked into the vertices, fur is one instanced draw call with the outer layers first, and touches test a simple egg shape instead of every triangle.
+- **Pets:** meshes are built side by side in up to 3 Web Workers (`petBake.worker.ts`), depending on the phone's cores, and packed into small vertex formats there (40 bytes per point instead of 92). The workers close again when they are done. Colour noise is baked into the vertices, fur is one instanced draw call with the outer layers first, and touches test a simple egg shape instead of every triangle.
 - **Scenery:** everything in a world that never moves is one mesh and one draw call (`flatten` in `environments/index.ts`). There are no decorative particles; crumbs, sparkles and hearts only appear as feedback and cost nothing in between.
-- **Cards** (`src/three/liveViews.ts`): each 3D card has its own small canvas, loads only when visible and is redrawn only when it moves. During AR on phones the cards hold still.
+- **Foods:** the GLBs are smoothed ahead of time (`npm run smooth-foods`), share one picture on the GPU, and load only the decoders they need (currently none).
+- **No stalls:** shaders compile in the background before a model is first shown, WebXR camera pictures are copied out asynchronously, and element positions are cached (`utils/screenRect.ts`) so drawing never forces a page layout.
+- **Memory:** the vision models are the biggest item. They stay loaded between rounds, but are unloaded 20 seconds after the game goes to the background outside AR, or after 3 minutes without AR. Music is decoded at half rate.
+- **Cards** (`src/three/liveViews.ts`): a few load at once. Each 3D card has its own small canvas, loads only when visible and is redrawn only when it moves. During AR on phones the cards hold still.
 - **Vision:** the hand tracker only glances a few times a second until a hand appears, the person mask almost stops when nobody is in view, and on phones the two models never run on the same camera frame. Phones follow one hand, so the clap gesture is for computers.
 - **Also:** no real-time shadows (soft blob shadows instead) and no post-processing; repeated parts use `InstancedMesh`; screens and GLB loaders are code-split; the camera, sensors and XR sessions always stop when leaving AR. Foods are CC0 Kenney Food Kit GLBs with built-in fallbacks.
 
@@ -154,13 +166,13 @@ Each pet has its own themed world in `src/three/environments` (meadow, living ro
 
 ## Offline and slow connections
 
-A service worker (`public/sw.js`) caches the game after the first visit. Heavy files (music) are skipped on data-saver / 2G connections, and three.js, React and the app code are split into separate cached chunks.
+A service worker (`public/sw.js`) stores the game on the first visit, so it also works offline from then on. The build gives it a list of every file with its content hash (`vite.config.ts`): changed or removed files are cleaned up after an update, and unchanged ones are never downloaded again. If the connection is slow, the stored page opens after 2.5 seconds. Heavy files (music) are skipped on data-saver / 2G connections, and three.js, React and the app code are split into separate cached chunks.
 
 ## People, hands and the pet
 
 All vision runs on the device using MediaPipe (Apache-2.0): a selfie segmenter and a hand landmarker (21 points per hand). Nothing is recorded or sent anywhere.
 
-- **Works everywhere:** the models (`public/models`) and the WASM runtime (copied from `node_modules` into `mediapipe/` at build time) come from the game's own site, with the CDN as a backup. The service worker keeps them, so hands work offline and behind CDN blocks. On good connections they are stored in the background after the first visit. On slow ones they load when AR starts ("Getting hand magic ready…", touch works meanwhile), and loading retries when the connection comes back.
+- **Works everywhere:** the models (`public/models`) and the WASM runtime (copied from `node_modules` into `mediapipe/` at build time) come from the game's own site, with the CDN as a backup. The service worker keeps them, so hands work offline and behind CDN blocks. On good connections they are stored in the background after the first visit. Hands start loading on the food screen, so they are usually ready when AR opens. On slow connections and the weakest phones they load when AR starts ("Getting hand magic ready…", touch works meanwhile), and loading retries when the connection comes back.
 - **Every device:** the models run in a Web Worker (`vision.worker.ts`). On browsers without module workers the same code (`visionCore.ts`) runs on the main thread at a gentler rate. How hard they work depends on the device tier (see Performance notes); the weakest devices skip the person mask but keep hands. GPU is used when possible, with CPU fallback per model.
 
 - **Occlusion and edges:** the smoothed person mask is combined with tapered fingers drawn from hand landmarks. On hand-only devices the mask follows the camera aspect ratio. With a camera guide, `src/three/Occluder.tsx` refines the edges against the camera colours.

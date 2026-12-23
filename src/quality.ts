@@ -1,3 +1,5 @@
+import { gpuName } from './utils/support';
+
 /**
  * One place that decides how much work the game does on this device.
  *
@@ -86,20 +88,6 @@ export function pickTier({ mobile, cores, memory, gpu = '' }: DeviceInfo): Tier 
   return cores <= 4 || (memory !== undefined && memory <= 4) ? 'mid' : 'high';
 }
 
-/** Budget phones often report 8 cores and 4 GB, so the graphics chip is the best clue. */
-function gpuName() {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl');
-    if (!gl) return '';
-    const info = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext(); // give it straight back
-    return name;
-  } catch {
-    return '';
-  }
-}
-
 function detect(): Tier {
   if (typeof window === 'undefined') return 'high';
   const forced = new URLSearchParams(location.search).get('quality');
@@ -107,6 +95,7 @@ function detect(): Tier {
   const nav = navigator as Navigator & { deviceMemory?: number };
   const touchMac = /Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1; // iPads say they are Macs
   const mobile = touchMac || /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent) || !!window.matchMedia?.('(pointer: coarse)').matches;
+  // Budget phones often report 8 cores and 4 GB, so the graphics chip is the best clue.
   return pickTier({ mobile, cores: nav.hardwareConcurrency ?? 4, memory: nav.deviceMemory, gpu: gpuName() });
 }
 

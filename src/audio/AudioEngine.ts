@@ -83,13 +83,28 @@ class AudioEngine {
     else void this.ctx.resume();
   }
 
+  /**
+   * Decoded music is huge (2 minutes of full-rate sound is about 24 MB), so it is unpacked at half
+   * the rate. The file has little above 10 kHz and plays quietly, so it sounds the same.
+   */
+  private async decode(data: ArrayBuffer, path: string) {
+    const Offline = window.OfflineAudioContext;
+    if (path.startsWith('music/') && Offline)
+      try {
+        return await new Offline(1, 1, 22050).decodeAudioData(data.slice(0));
+      } catch {
+        /* older browsers: full rate below */
+      }
+    return this.ctx!.decodeAudioData(data);
+  }
+
   private load(path: string) {
     let p = this.loading.get(path);
     if (!p) {
       p = (async () => {
         try {
           const res = await fetch(url(path));
-          const buf = await this.ctx!.decodeAudioData(await res.arrayBuffer());
+          const buf = await this.decode(await res.arrayBuffer(), path);
           this.buffers.set(path, buf);
           return buf;
         } catch (e) {

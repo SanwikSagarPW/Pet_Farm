@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { vision } from '../ar/vision';
 import { audio } from '../audio/AudioEngine';
 import { Button, IconButton } from '../components/Button';
 import { ClassBadge } from '../components/ClassBadge';
@@ -25,6 +26,12 @@ export function FoodSelectionScene() {
     },
     [selectFood],
   );
+
+  // Hands are needed on the next screen: load them while the child is choosing.
+  useEffect(() => {
+    const t = setTimeout(() => vision.prewarm(), 500);
+    return () => clearTimeout(t);
+  }, []);
 
   if (!animal) return null;
   const tip = animal.dietTip;

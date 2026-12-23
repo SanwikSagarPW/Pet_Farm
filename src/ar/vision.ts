@@ -4,13 +4,15 @@
  *  - a hand tracker (21 points per hand), used both to cut out hands precisely and to let
  *    children play with their real hands (see handInput.ts).
  * Frames come from the camera <video> (camera / floor modes) or from the WebXR camera image.
- * The models run in a Web Worker (vision.worker.ts) on the GPU when possible, so the game never stutters.
+ * The models run in one Web Worker (vision.worker.ts) on the GPU when possible, so the game never stutters.
+ * (A worker per model was measured too: 12-19 MB more memory, and hands were not tracked any faster.)
  */
 
 import { onFrame, ORDER } from '../frameLoop';
 import { perf, quality } from '../quality';
 import { pinchRatio, type P3 } from './gestures';
-import type { RawHand, VisionInit, VisionResult } from './visionCore';
+import { screenRect } from '../utils/screenRect';
+import type { Box, RawHand, VisionInit, VisionResult } from './visionCore';
 
 // Our own copy first (works offline / behind CDN blocks, cached by the service worker), then the CDN.
 
@@ -55,6 +57,7 @@ interface Plan {
 }
 type Backend = (image: ImageBitmap | ImageData, plan: Plan) => void;
 
+
 // Finger bones (landmark index pairs) and the palm outline, used to paint an exact hand mask.
 const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [0, 17], [17, 18], [18, 19], [19, 20], [5, 9], [9, 13], [13, 17]];
 const PALM = [0, 1, 5, 9, 13, 17];
@@ -88,6 +91,8 @@ class Vision {
   running = false;
   /** A person or hand is in view, so there is something to cut out. */
   covering = false;
+  /** The part of the picture that has something to cut out: left, top, right, bottom in 0..1. */
+  readonly bounds: Box = [0, 0, 1, 1];
   /** Last frame cost in ms, measured inside the worker – for tuning. */
   readonly timings = { hands: 0, seg: 0, mask: 0 };
 
@@ -100,7 +105,7 @@ class Vision {
   private readonly lastRun = { hands: 0, seg: 0 };
   private person = false;
   private segReady = false;
-  private frameNo = 0;  /** Which processor each model runs on, e.g. 'hands:GPU seg:GPU' (for tuning). */
+  /** Which processor each model runs on, e.g. 'hands:GPU seg:GPU' (for tuning). */
   delegates = '';
   private video: HTMLVideoElement | null = null;
   private xr = false;
@@ -110,6 +115,9 @@ class Vision {
   private pending: Plan | null = null;
   private lastVideoTime = -1;
   private segImg: ImageData | null = null;
+  private segBox: Box = [0, 0, 0, 0];
+  /** The previous mask's memory, on its way back to the worker. Two buffers take turns, so masks leave no garbage. */
+  private spare: ArrayBuffer | undefined;
   private handNorm: { x: number; y: number }[][] = [];
   private frameWidth = 0;
   private frameHeight = 0;
@@ -118,8 +126,40 @@ class Vision {
   private lastResultAt = 0;
   private busy = false;
   private loading: Promise<void> | null = null;
+  private worker: Worker | null = null;
+  private idleTimer = 0;
 
-  /** Resolves once the models are loaded (once). Rejects if this device can't run them. */
+  /**
+   * Starts loading ahead of time, when the child is about to play and the connection can take it.
+   * Not on the weakest phones: about 100 MB more while the food cards are still loading is too much there.
+   */
+  prewarm() {
+    const net = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (quality.tier === 'low' || !visionAllowed() || net?.saveData || /2g|3g/.test(net?.effectiveType ?? '')) return;
+    this.load().catch(() => undefined); // tried again when AR starts
+  }
+
+  /**
+   * The models and their runtime are by far the biggest thing in memory. They stay loaded between
+   * rounds, but go when the game is left in the background or nobody has used AR for a while.
+   */
+  private unload() {
+    if (this.running || !this.worker || !this.backend) return;
+    this.worker.terminate();
+    this.worker = this.backend = this.loading = null;
+    this.busy = this.segReady = false;
+  }
+
+  private unloadIn(ms: number) {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = window.setTimeout(() => this.unload(), ms);
+  }
+
+  constructor() {
+    document.addEventListener('visibilitychange', () => this.unloadIn(document.hidden ? 20_000 : 180_000));
+  }
+
+  /** Resolves once hands work (the person mask follows a moment later). Rejects if this device can't run them. */
   load() {
     const init: VisionInit = { wasm: WASM.map((u) => new URL(u, location.href).href), segModel: new URL(SEG_MODEL, location.href).href, handModel: new URL(HAND_MODEL, location.href).href, segment: quality.vision.personMs > 0, hands: quality.vision.hands };
     this.loading ??= this.loadWorker(init).catch((e) => {
@@ -132,30 +172,38 @@ class Vision {
 
   private loadWorker(init: VisionInit) {
     return new Promise<void>((resolve, reject) => {
-      let w: Worker;
-      try {
-        w = new Worker(new URL('./vision.worker.ts', import.meta.url), { type: 'module' });
-      } catch (e) {
-        return reject(e);
-      }
-      w.onmessage = (e: MessageEvent) => {
-        const m = e.data;
-        if (m.type === 'ready') {
-          this.segReady = !!m.seg;
-          this.delegates = m.delegates ?? '';
-          w.onmessage = (ev: MessageEvent<VisionResult>) => this.onResult(ev.data);
-          this.backend = (image, plan) => w.postMessage({ type: 'frame', image, ...plan }, image instanceof ImageData ? [image.data.buffer] : [image]);
-          resolve();
-        } else if (m.type === 'error') {
-          w.terminate();
-          reject(new Error(m.message));
-        }
-      };
-      w.onerror = (e) => {
+      const w = new Worker(new URL('./vision.worker.ts', import.meta.url), { type: 'module' });
+      this.worker = w;
+      let ready = false;
+      const fail = (e: unknown) => {
+        if (this.worker !== w) return;
+        this.busy = false;
+        if (ready) return console.info('Person mask unavailable, hands still work', e);
         w.terminate();
+        this.worker = null;
         reject(e);
       };
-      w.postMessage({ type: 'init', ...init });
+      w.onerror = fail;
+      w.onmessage = (e: MessageEvent) => {
+        const m = e.data;
+        if (m.type === 'result') this.onResult(m as VisionResult);
+        else if (m.type === 'error') fail(new Error(m.message));
+        else {
+          this.segReady = !!m.seg;
+          this.delegates = m.delegates ?? '';
+          if (ready) return;
+          ready = true;
+          this.backend = (image, plan) => {
+            const spare = plan.seg ? this.spare : undefined;
+            if (spare) this.spare = undefined;
+            w.postMessage({ type: 'frame', image, ...plan, spare }, [image instanceof ImageData ? image.data.buffer : image, ...(spare ? [spare] : [])]);
+          };
+          resolve();
+          // Hands first, so play can start sooner; the person mask loads while they already work.
+          if (init.segment) w.postMessage({ type: 'init', ...init, hands: 0 });
+        }
+      };
+      w.postMessage({ type: 'init', ...init, segment: false });
     });
   }
 
@@ -201,11 +249,6 @@ class Vision {
     return h >= s ? { hands: true, seg: false } : { hands: false, seg: true };
   }
 
-  private send(image: ImageBitmap | ImageData, plan: Plan) {
-    this.frameNo++;
-    this.backend!(image, plan);
-  }
-
   private start(plan: Plan, now: number) {
     this.busy = true;
     if (plan.hands) this.lastRun.hands = now;
@@ -243,13 +286,14 @@ class Vision {
       let bmp: ImageBitmap | null = null;
       if (this.resizeOk) bmp = await createImageBitmap(video, small).catch(() => ((this.resizeOk = false), null));
       bmp ??= await createImageBitmap(video);
-      if (this.running && this.backend) return this.send(bmp, plan);
+      if (this.running && this.backend) return this.backend(bmp, plan);
       bmp.close();
     } catch {
       /* the camera is changing or closing: just try the next frame */
     }
     this.busy = false;
   }
+
   /** WebXR mode: frames are pushed from the XR camera image (see WebXRRig). */
   async startXR() {
     await this.load();
@@ -271,14 +315,20 @@ class Vision {
     return this.pending !== null;
   }
 
-  pushImage(img: ImageData) {
-    if (!this.running || !this.pending || !this.backend) return;
+  /** Call when the read-back starts. Hand the picture (or null if it failed) to the returned function when it arrives. */
+  beginFrame() {
+    const plan = this.pending!;
+    this.pending = null;
     this.view = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-    this.start(this.pending, performance.now());
-    this.send(img, this.pending);
+    this.start(plan, performance.now());
+    return (img: ImageData | null) => {
+      if (img && this.running && this.xr && this.backend) this.backend(img, plan);
+      else this.busy = false;
+    };
   }
   stop() {
     this.running = false;
+    this.unloadIn(180_000);
     this.stopLoop?.();
     this.stopLoop = null;
     this.person = this.covering = false;
@@ -297,7 +347,7 @@ class Vision {
 
   /** The video is shown with object-fit: cover, so work out which part of it is on screen. */
   private updateVideoMapping(video: HTMLVideoElement) {
-    const r = (this.view = video.getBoundingClientRect());
+    const r = (this.view = screenRect(video));
     const s = Math.max(r.width / video.videoWidth, r.height / video.videoHeight);
     const dw = video.videoWidth * s, dh = video.videoHeight * s;
     const ox = (r.width - dw) / 2, oy = (r.height - dh) / 2;
@@ -349,12 +399,9 @@ class Vision {
     if (r.mask) {
       this.learnCost('seg', r.timings.seg);
       this.person = r.person;
-      if (!this.segImg || this.segImg.width !== r.mw || this.segImg.height !== r.mh) {
-        this.segImg = new ImageData(r.mw, r.mh);
-        this.segImg.data.fill(255);
-      }
-      const d = this.segImg.data;
-      for (let i = 0; i < r.mask.length; i++) d[i * 4 + 3] = r.mask[i];
+      this.spare = this.segImg?.data.buffer as ArrayBuffer | undefined;
+      this.segImg = new ImageData(r.mask, r.mw, r.mh); // wraps the worker's pixels, nothing is copied
+      this.segBox = r.box;
     }
     const before = this.covering;
     this.covering = this.person || this.handNorm.length > 0;
@@ -432,14 +479,27 @@ class Vision {
       this.mask.height = mh;
     }
     const ctx = this.mask.getContext('2d')!;
-    if (img && this.person) ctx.putImageData(img, 0, 0);
-    else ctx.clearRect(0, 0, mw, mh);
+    const b = this.bounds;
+    b[0] = b[1] = 1;
+    b[2] = b[3] = 0;
+    const cover = (x0: number, y0: number, x1: number, y1: number) => {
+      b[0] = Math.min(b[0], x0);
+      b[1] = Math.min(b[1], y0);
+      b[2] = Math.max(b[2], x1);
+      b[3] = Math.max(b[3], y1);
+    };
+    if (img && this.person) {
+      ctx.putImageData(img, 0, 0);
+      cover(...this.segBox);
+    } else ctx.clearRect(0, 0, mw, mh);
     ctx.fillStyle = ctx.strokeStyle = '#fff';
     ctx.lineCap = ctx.lineJoin = 'round';
     for (const lm of this.handNorm) {
       const P = lm.map((p) => [p.x * mw, p.y * mh] as const);
       const length = (i: number, j: number) => Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]);
       const finger = Math.max(1, length(5, 17) * 0.28, length(0, 9) * 0.16);
+      const pad = finger * 0.7; // half of the widest stroke below
+      for (const [x, y] of P) cover((x - pad) / mw, (y - pad) / mh, (x + pad) / mw, (y + pad) / mh);
       // Soft outer edge first, then the solid hand.
       for (const [scale, a] of [[1.35, 0.45], [1, 1]] as const) {
         ctx.globalAlpha = a;
@@ -469,6 +529,8 @@ class Vision {
       ctx.moveTo(P[0][0], P[0][1]);
       ctx.lineTo(P[0][0] + dx * 3, P[0][1] + dy * 3);
       ctx.stroke();
+      const arm = finger * 1.25, ex = P[0][0] + dx * 3, ey = P[0][1] + dy * 3;
+      cover((Math.min(P[0][0], ex) - arm) / mw, (Math.min(P[0][1], ey) - arm) / mh, (Math.max(P[0][0], ex) + arm) / mw, (Math.max(P[0][1], ey) + arm) / mh);
     }
     ctx.globalAlpha = 1;
     this.maskVersion++;

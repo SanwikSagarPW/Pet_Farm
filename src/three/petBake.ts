@@ -95,17 +95,23 @@ function regionQ(g: BakeRegion, x: number, y: number, z: number) {
 
 // ---- Value noise. Baked into the vertices once, instead of ~70 hashes per pixel per fur layer on the GPU. ----
 const fract = (v: number) => v - Math.floor(v);
-function hash(x: number, y: number, z: number) {
-  const a = fract(x * 0.3183099 + 0.1) * 17, b = fract(y * 0.3183099 + 0.1) * 17, c = fract(z * 0.3183099 + 0.1) * 17;
-  return fract(a * b * c * (a + b + c));
-}
+/** One axis of the lattice hash. The 8 corners of a cell share just two of these per axis. */
+const axis = (i: number) => fract(i * 0.3183099 + 0.1) * 17;
+const corner3 = (a: number, b: number, c: number) => fract(a * b * c * (a + b + c));
+const ease = (t: number) => t * t * (3 - 2 * t);
 function noise(x: number, y: number, z: number) {
   const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-  const s = (t: number) => t * t * (3 - 2 * t);
-  const fx = s(x - ix), fy = s(y - iy), fz = s(z - iz);
-  const mix = (p: number, q: number, t: number) => p + (q - p) * t;
-  const plane = (k: number) => mix(mix(hash(ix, iy, k), hash(ix + 1, iy, k), fx), mix(hash(ix, iy + 1, k), hash(ix + 1, iy + 1, k), fx), fy);
-  return mix(plane(iz), plane(iz + 1), fz);
+  const fx = ease(x - ix), fy = ease(y - iy), fz = ease(z - iz);
+  const a0 = axis(ix), a1 = axis(ix + 1), b0 = axis(iy), b1 = axis(iy + 1), c0 = axis(iz), c1 = axis(iz + 1);
+  let p = corner3(a0, b0, c0), q = corner3(a0, b1, c0);
+  p += (corner3(a1, b0, c0) - p) * fx;
+  q += (corner3(a1, b1, c0) - q) * fx;
+  const near = p + (q - p) * fy;
+  p = corner3(a0, b0, c1);
+  q = corner3(a0, b1, c1);
+  p += (corner3(a1, b0, c1) - p) * fx;
+  q += (corner3(a1, b1, c1) - q) * fx;
+  return near + (p + (q - p) * fy - near) * fz;
 }
 function fbm(x: number, y: number, z: number) {
   let a = 0.5, sum = 0;
@@ -119,8 +125,9 @@ function fbm(x: number, y: number, z: number) {
   return sum;
 }
 
-const EDGES: Array<[number, number]> = [];
-for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) EDGES.push([i, i | bit]);
+// The 12 edges of a cell, as flat corner pairs.
+const EDGES: number[] = [];
+for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) EDGES.push(i, i | bit);
 
 export function bakeMesh({ cell: h, bones, blobs, paints, clears }: BakeSpec): BakedMesh {
   // ---- 1. Sample the blended distance field on a grid (each shape only touches its own box) ----
@@ -139,9 +146,19 @@ export function bakeMesh({ cell: h, bones, blobs, paints, clears }: BakeSpec): B
     const from = (c: number) => Math.max(0, Math.floor((bl.center[c] - m - lo[c]) / h));
     const to = (c: number, n: number) => Math.min(n - 1, Math.ceil((bl.center[c] + m - lo[c]) / h));
     const x0 = from(0), x1 = to(0, nx), y0 = from(1), y1 = to(1, ny), z0 = from(2), z1 = to(2, nz);
-    for (let z = z0; z <= z1; z++)
-      for (let y = y0; y <= y1; y++)
-        for (let x = x0, i = x0 + y * sy + z * sz; x <= x1; x++, i++) field[i] = smin(field[i], blobDist(bl, lo[0] + x * h, lo[1] + y * h, lo[2] + z * h), bl.k);
+    for (let z = z0; z <= z1; z++) {
+      const pz = lo[2] + z * h, dz = pz - bl.center[2];
+      for (let y = y0; y <= y1; y++) {
+        const py = lo[1] + y * h, dy = py - bl.center[1];
+        // Only the slice of this row near the shape's bounding sphere. The 1.2 leaves room for the
+        // approximate ellipsoid distance, so the mesh is exactly the same as sampling the whole box.
+        const half2 = 1.44 * m * m - dy * dy - dz * dz;
+        if (half2 < 0) continue;
+        const half = Math.sqrt(half2) + h;
+        const xa = Math.max(x0, Math.ceil((bl.center[0] - half - lo[0]) / h)), xb = Math.min(x1, Math.floor((bl.center[0] + half - lo[0]) / h));
+        for (let x = xa, i = xa + y * sy + z * sz; x <= xb; x++, i++) field[i] = smin(field[i], blobDist(bl, lo[0] + x * h, py, pz), bl.k);
+      }
+    }
   }
 
   // ---- 2. One vertex per surface cell, one quad per crossed grid edge (in a single sweep) ----
@@ -158,14 +175,17 @@ export function bakeMesh({ cell: h, bones, blobs, paints, clears }: BakeSpec): B
     else index.push(a, b, d, b, c, d);
   };
   for (let z = 0; z < nz - 1; z++)
-    for (let y = 0; y < ny - 1; y++)
+    for (let y = 0; y < ny - 1; y++) {
+      const row = y * sy + z * sz;
+      // Neighbouring cells share a face, so half of each cell's corners are already known.
+      let mask = (field[row] < 0 ? 2 : 0) | (field[row + sy] < 0 ? 8 : 0) | (field[row + sz] < 0 ? 32 : 0) | (field[row + sz + sy] < 0 ? 128 : 0);
       for (let x = 0; x < nx - 1; x++) {
-        const i = x + y * sy + z * sz;
-        let mask = 0;
-        for (let c = 0; c < 8; c++) if (field[i + corner[c]] < 0) mask |= 1 << c;
+        const i = row + x, r = i + 1;
+        mask = ((mask >> 1) & 0x55) | (field[r] < 0 ? 2 : 0) | (field[r + sy] < 0 ? 8 : 0) | (field[r + sz] < 0 ? 32 : 0) | (field[r + sz + sy] < 0 ? 128 : 0);
         if (mask === 0 || mask === 255) continue;
         let vx = 0, vy = 0, vz = 0, n = 0;
-        for (const [p, q] of EDGES) {
+        for (let k = 0; k < 24; k += 2) {
+          const p = EDGES[k], q = EDGES[k + 1];
           const a = field[i + corner[p]], b = field[i + corner[q]];
           if (a < 0 === b < 0) continue;
           const t = a / (a - b);
@@ -183,6 +203,7 @@ export function bakeMesh({ cell: h, bones, blobs, paints, clears }: BakeSpec): B
         if (x > 0 && z > 0 && inside !== ((mask & 4) !== 0)) quad(cellVert[i], cellVert[i - 1], cellVert[i - 1 - sz], cellVert[i - sz], inside);
         if (x > 0 && y > 0 && inside !== ((mask & 16) !== 0)) quad(cellVert[i], cellVert[i - 1], cellVert[i - 1 - sy], cellVert[i - sy], !inside);
       }
+    }
 
   // ---- 3. Per-vertex attributes ----
   const count = pos.length / 3;
@@ -219,7 +240,9 @@ export function bakeMesh({ cell: h, bones, blobs, paints, clears }: BakeSpec): B
     gx /= gl;
     gy /= gl;
     gz /= gl;
-    out.normal.set([gx, gy, gz], v * 3);
+    out.normal[v * 3] = gx;
+    out.normal[v * 3 + 1] = gy;
+    out.normal[v * 3 + 2] = gz;
 
     // Colour, fur and feathers follow the nearest shape with a soft hand-over; bones blend more widely so joints bend smoothly.
     let wSum = 0, fur = 0, fea = 0, bestFeather = -1, bestW = -1, r = 0, g = 0, b = 0;
@@ -259,7 +282,9 @@ export function bakeMesh({ cell: h, bones, blobs, paints, clears }: BakeSpec): B
     // Coat variation: big soft patches, mid mottling and a slight warm/cool drift.
     const big = fbm(x * 4.5, y * 4.5, z * 4.5), mid = fbm(x * 14 + 3.1, y * 14 + 3.1, z * 14 + 3.1);
     const tone = (0.86 + 0.28 * big) * (0.94 + 0.12 * mid);
-    out.color.set([r * tone * (0.97 + 0.06 * mid), g * tone, b * tone * (0.97 + 0.06 * (1 - big))], v * 3);
+    out.color[v * 3] = r * tone * (0.97 + 0.06 * mid);
+    out.color[v * 3 + 1] = g * tone;
+    out.color[v * 3 + 2] = b * tone * (0.97 + 0.06 * (1 - big));
     out.furLen[v] = fur;
 
     if (bestFeather >= 0) {
@@ -285,4 +310,53 @@ export function bakeMesh({ cell: h, bones, blobs, paints, clears }: BakeSpec): B
     for (let j = 0; j < 4; j++) out.skinWeight[v * 4 + j] /= total;
   }
   return out;
+}
+
+/** A baked mesh in the smallest formats that still look the same: 40 bytes per point instead of 92 (64 with feathers). */
+export interface PackedMesh {
+  position: Float32Array;
+  /** 16-bit, 4 per point (the last is padding, so every point starts on a 4-byte boundary). */
+  normal: Int16Array;
+  /** 16-bit RGBA, where the highest value means COLOR_RANGE (coat colours can be a little brighter than 1). */
+  color: Uint16Array;
+  furLen: Float32Array;
+  skinIndex: Uint8Array;
+  skinWeight: Uint8Array;
+  /** Only for feathered pets. */
+  feather: Float32Array | null;
+  fCenter: Float32Array | null;
+  fRad: Float32Array | null;
+  index: Uint16Array | Uint32Array;
+}
+
+/** Brightest coat colour that can be stored. The pet materials multiply by it again. */
+export const COLOR_RANGE = 1.25;
+
+export function packMesh(m: BakedMesh): PackedMesh {
+  const n = m.furLen.length;
+  const normal = new Int16Array(n * 4), color = new Uint16Array(n * 4), skinWeight = new Uint8Array(n * 4);
+  for (let v = 0; v < n; v++) {
+    for (let c = 0; c < 3; c++) {
+      normal[v * 4 + c] = Math.round(m.normal[v * 3 + c] * 32767);
+      color[v * 4 + c] = Math.min(65535, Math.round((m.color[v * 3 + c] / COLOR_RANGE) * 65535));
+    }
+    color[v * 4 + 3] = 65535;
+    // The four weights must still add up to exactly 1, so the strongest bone takes the rounding.
+    let rest = 255;
+    for (let j = 1; j < 4; j++) rest -= skinWeight[v * 4 + j] = Math.round(m.skinWeight[v * 4 + j] * 255);
+    skinWeight[v * 4] = rest;
+  }
+  const feathered = m.feather.some((f) => f > 0);
+  return {
+    position: m.position,
+    normal,
+    color,
+    furLen: m.furLen,
+    skinIndex: new Uint8Array(m.skinIndex),
+    skinWeight,
+    feather: feathered ? m.feather : null,
+    fCenter: feathered ? m.fCenter : null,
+    fRad: feathered ? m.fRad : null,
+    index: n < 65536 ? new Uint16Array(m.index) : m.index,
+  };
 }

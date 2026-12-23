@@ -15,6 +15,10 @@ export function PerfGovernor() {
   const last = useRef(0);
   const settleUntil = useRef(performance.now() + 4000); // loading and shader compiling don't count
 
+  useEffect(() => {
+    get().gl.debug.checkShaderErrors = import.meta.env.DEV; // reading the log back stalls the page
+  }, [get]);
+
   useEffect(
     () =>
       onFrame(ORDER.render, (now) => {

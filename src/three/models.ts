@@ -25,33 +25,69 @@ export const setModelRenderer = (r: THREE.WebGLRenderer) => (rendererForKTX2 = r
 
 type GLTF = { scene: THREE.Group; animations: THREE.AnimationClip[] };
 const glbCache = new Map<string, Promise<GLTF>>();
-let loaderPromise: Promise<{ load(url: string): Promise<GLTF> }> | null = null;
 
-function getLoader() {
-  loaderPromise ??= (async () => {
-    const [{ GLTFLoader }, { DRACOLoader }, { KTX2Loader }, { MeshoptDecoder }] = await Promise.all([
-      import('three/examples/jsm/loaders/GLTFLoader.js'),
-      import('three/examples/jsm/loaders/DRACOLoader.js'),
-      import('three/examples/jsm/loaders/KTX2Loader.js'),
-      import('three/examples/jsm/libs/meshopt_decoder.module.js'),
-    ]);
-    const loader = new GLTFLoader();
-    // Decoder files are bundled by Vite from three's own loaders and only fetched when needed.
-    loader.setDRACOLoader(new DRACOLoader());
-    const ktx2 = new KTX2Loader();
-    if (rendererForKTX2) ktx2.detectSupport(rendererForKTX2);
-    loader.setKTX2Loader(ktx2);
-    loader.setMeshoptDecoder(MeshoptDecoder);
-    return { load: (url: string) => loader.loadAsync(url) as Promise<GLTF> };
-  })();
-  return loaderPromise;
+// Foods share one picture: download and decode it once, not once per model.
+THREE.Cache.enabled = true;
+
+/** Decoders are separate downloads, so each is fetched only for a model that really uses it. */
+let draco: Promise<import('three/examples/jsm/loaders/DRACOLoader.js').DRACOLoader> | null = null;
+let ktx2: Promise<import('three/examples/jsm/loaders/KTX2Loader.js').KTX2Loader> | null = null;
+
+interface GLTFJson {
+  extensionsUsed?: string[];
+  textures?: { source?: number }[];
+  images?: { uri?: string }[];
+}
+
+function readHeader(data: ArrayBuffer): GLTFJson {
+  const isGlb = new DataView(data).getUint32(0, true) === 0x46546c67;
+  const json = isGlb ? new Uint8Array(data, 20, new DataView(data).getUint32(12, true)) : new Uint8Array(data);
+  return JSON.parse(new TextDecoder().decode(json));
+}
+
+/** Pictures already on the GPU, by address. Models that use the same picture share one upload. */
+const sources = new Map<string, THREE.Texture['source']>();
+
+async function parseGLB(url: string): Promise<GLTF> {
+  const [{ GLTFLoader }, data] = await Promise.all([
+    import('three/examples/jsm/loaders/GLTFLoader.js'),
+    fetch(url).then((r) => {
+      if (!r.ok) throw new Error(`${r.status} for ${url}`);
+      return r.arrayBuffer();
+    }),
+  ]);
+  const json = readHeader(data);
+  const uses = (...names: string[]) => names.some((n) => json.extensionsUsed?.includes(n));
+  const loader = new GLTFLoader();
+  if (uses('KHR_draco_mesh_compression')) loader.setDRACOLoader(await (draco ??= import('three/examples/jsm/loaders/DRACOLoader.js').then((m) => new m.DRACOLoader())));
+  if (uses('KHR_texture_basisu')) {
+    ktx2 ??= import('three/examples/jsm/loaders/KTX2Loader.js').then((m) => {
+      const l = new m.KTX2Loader();
+      return rendererForKTX2 ? l.detectSupport(rendererForKTX2) : l;
+    });
+    loader.setKTX2Loader(await ktx2);
+  }
+  if (uses('EXT_meshopt_compression', 'KHR_meshopt_compression')) loader.setMeshoptDecoder((await import('three/examples/jsm/libs/meshopt_decoder.module.js')).MeshoptDecoder);
+
+  const base = THREE.LoaderUtils.extractUrlBase(url);
+  const gltf = await loader.parseAsync(data, base);
+  gltf.scene.traverse((o) => {
+    const map = ((o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined)?.map;
+    const index = map && gltf.parser.associations.get(map)?.textures;
+    const uri = index !== undefined && index !== null ? json.images?.[json.textures?.[index].source ?? -1]?.uri : undefined;
+    if (!map || !uri || uri.startsWith('data:')) return;
+    const shared = sources.get(base + uri);
+    if (shared) map.source = shared;
+    else sources.set(base + uri, map.source);
+  });
+  return gltf;
 }
 
 function loadGLB(url: string) {
   const full = url.startsWith('http') ? url : `${import.meta.env.BASE_URL}${url.replace(/^\//, '')}`;
   let p = glbCache.get(full);
   if (!p) {
-    p = getLoader().then((l) => l.load(full));
+    p = parseGLB(full);
     glbCache.set(full, p);
     p.catch(() => glbCache.delete(full));
   }
@@ -144,20 +180,34 @@ export async function createPetModel(animal: Animal, small = false): Promise<Pet
 /**
  * The CC0 food GLBs are very low-poly (an egg has 8 sides). Loop subdivision rounds them into
  * smooth shapes like the pets; `split` keeps real hard edges (box corners, leaf tips) sharp.
- * Done once on the cached GLB, so every clone shares the smoothed geometry.
+ * The shipped foods are smoothed ahead of time (scripts/smooth-foods.mjs), so this only runs
+ * for a newly added GLB. Done once on the cached GLB, so every clone shares the geometry.
  */
 async function smoothShading(scene: THREE.Object3D, url: string) {
-  // Boxy packaging (milk carton, tin) should keep its corners.
-  if (/carton|can\.glb/.test(url) || !quality.foodSmoothing) return;
-  const { LoopSubdivision } = await import('three-subdivide');
   scene.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (!m.isMesh || m.geometry.userData.smoothed) return;
-    const g = LoopSubdivision.modify(m.geometry, quality.foodSmoothing, { split: true, uvSmooth: false, preserveEdges: false, maxTriangles: 12000 });
+    // Smoothed ahead of time: only the per-corner normals are missing.
+    if (!m.isMesh || !m.geometry.userData.smoothed || m.geometry.attributes.normal) return;
+    const g = m.geometry.toNonIndexed();
     g.computeVertexNormals();
     g.userData.smoothed = true;
     m.geometry = g;
   });
+  // Boxy packaging (milk carton, tin) should keep its corners.
+  if (/carton|can\.glb/.test(url) || !quality.foodSmoothing) return;
+  const rough: THREE.Mesh[] = [];
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh && !m.geometry.userData.smoothed) rough.push(m);
+  });
+  if (!rough.length) return;
+  const { LoopSubdivision } = await import('three-subdivide');
+  for (const m of rough) {
+    const g = LoopSubdivision.modify(m.geometry, quality.foodSmoothing, { split: true, uvSmooth: false, preserveEdges: false, maxTriangles: 12000 });
+    g.computeVertexNormals();
+    g.userData.smoothed = true;
+    m.geometry = g;
+  }
 }
 export async function createFoodModel(food: Food): Promise<THREE.Object3D> {
   if (food.model.glb) {

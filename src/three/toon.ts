@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { perf, quality } from '../quality';
+import { COLOR_RANGE } from './petBake';
 
 /**
  * Shared, cached materials and geometries for all procedural models.
@@ -190,11 +190,14 @@ const VARIATION_GLSL = /* glsl */ `
   }
 `;
 
+/** Undoes the scaling of the packed coat colours (see packMesh). */
+const petTint = new THREE.Color(COLOR_RANGE, COLOR_RANGE, COLOR_RANGE);
+
 let skinMat: THREE.Material | null = null;
 /** Base surface of a baked pet: everything is in the vertex colours. */
 export function petSkinMaterial() {
   if (!skinMat) {
-    skinMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: softGradient() });
+    skinMat = new THREE.MeshToonMaterial({ color: petTint, vertexColors: true, gradientMap: softGradient() });
     skinMat.userData.shared = true;
   }
   return skinMat;
@@ -242,7 +245,7 @@ const furMats = new Map<number, THREE.Material>();
 export function furShellMaterial(density = 115, length = 0.07) {
   const hit = furMats.get(density);
   if (hit) return hit;
-  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: softGradient() });
+  const mat = new THREE.MeshToonMaterial({ color: petTint, vertexColors: true, gradientMap: softGradient() });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = furTime;
     sh.uniforms.uLen = { value: length };
@@ -342,7 +345,7 @@ let featherMat: THREE.Material | null = null;
 /** Feathered surface for a baked pet (the chick). */
 export function featherSkinMaterial() {
   if (featherMat) return featherMat;
-  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: softGradient() });
+  const mat = new THREE.MeshToonMaterial({ color: petTint, vertexColors: true, gradientMap: softGradient() });
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aFC;\nattribute vec3 aFR;\nattribute float aFeather;\nvarying vec3 vPetPos;\nvarying vec3 vFeatherDir;\nvarying vec3 vFScl;\nvarying float vFeather;')
@@ -461,35 +464,55 @@ type ToonMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
 function mergeMeshes(root: THREE.Object3D, list: ToonMesh[]) {
   root.updateMatrixWorld(true);
   const toRoot = root.matrixWorld.clone().invert();
-  const parts: THREE.BufferGeometry[] = [];
-  const m = new THREE.Matrix4(), col = new THREE.Color();
+  const copies = (o: ToonMesh) => ((o as unknown as THREE.InstancedMesh).isInstancedMesh ? (o as unknown as THREE.InstancedMesh).count : 1);
+  let verts = 0, corners = 0;
+  for (const o of list) {
+    const g = o.geometry, n = copies(o);
+    verts += g.attributes.position.count * n;
+    corners += (g.index?.count ?? g.attributes.position.count) * n;
+  }
+  // Everything goes straight into one set of arrays: no temporary geometry per plank or grass blade.
+  const position = new Float32Array(verts * 3), normal = new Float32Array(verts * 3), color = new Float32Array(verts * 3);
+  const index = verts > 65535 ? new Uint32Array(corners) : new Uint16Array(corners);
+  const m = new THREE.Matrix4(), one = new THREE.Matrix4(), nm = new THREE.Matrix3(), base = new THREE.Color(), col = new THREE.Color();
+  let v = 0, c = 0;
   for (const o of list) {
     const inst = (o as unknown as THREE.InstancedMesh).isInstancedMesh ? (o as unknown as THREE.InstancedMesh) : null;
-    for (let k = 0; k < (inst?.count ?? 1); k++) {
-      const g = o.geometry.clone();
+    const { position: P, normal: N, color: own } = o.geometry.attributes as Record<string, THREE.BufferAttribute | undefined>;
+    const p = P!.array, nr = N!.array, ownC = own?.array, idx = o.geometry.index?.array, count = P!.count;
+    for (let k = 0; k < copies(o); k++) {
+      m.multiplyMatrices(toRoot, o.matrixWorld);
       if (inst) {
-        inst.getMatrixAt(k, m);
-        g.applyMatrix4(m);
+        inst.getMatrixAt(k, one);
+        m.multiply(one);
       }
-      g.applyMatrix4(m.multiplyMatrices(toRoot, o.matrixWorld));
-      g.deleteAttribute('uv');
-      const own = g.getAttribute('color') as THREE.BufferAttribute | undefined;
-      const n = g.attributes.position.count;
-      const colors = new Float32Array(n * 3);
-      const base = new THREE.Color();
-      for (let i = 0; i < n; i++) {
-        base.copy(o.material.color);
-        if (inst?.instanceColor) base.multiply(col.fromBufferAttribute(inst.instanceColor, k));
-        if (own) base.multiply(col.fromBufferAttribute(own, i));
-        colors.set([base.r, base.g, base.b], i * 3);
+      const e = m.elements, f = nm.getNormalMatrix(m).elements;
+      base.copy(o.material.color);
+      if (inst?.instanceColor) base.multiply(col.fromBufferAttribute(inst.instanceColor, k));
+      for (let i = 0, a = 0, b = v * 3; i < count; i++, a += 3, b += 3) {
+        const x = p[a], y = p[a + 1], z = p[a + 2], nx = nr[a], ny = nr[a + 1], nz = nr[a + 2];
+        position[b] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        position[b + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        position[b + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        const tx = f[0] * nx + f[3] * ny + f[6] * nz, ty = f[1] * nx + f[4] * ny + f[7] * nz, tz = f[2] * nx + f[5] * ny + f[8] * nz;
+        const l = 1 / (Math.hypot(tx, ty, tz) || 1);
+        normal[b] = tx * l;
+        normal[b + 1] = ty * l;
+        normal[b + 2] = tz * l;
+        color[b] = base.r * (ownC ? ownC[a] : 1);
+        color[b + 1] = base.g * (ownC ? ownC[a + 1] : 1);
+        color[b + 2] = base.b * (ownC ? ownC[a + 2] : 1);
       }
-      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      parts.push(g);
+      const n = idx?.length ?? count;
+      for (let i = 0; i < n; i++) index[c++] = v + (idx ? idx[i] : i);
+      v += count;
     }
   }
-  const merged = mergeGeometries(parts);
-  parts.forEach((g) => g.dispose());
-  if (!merged) return;
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  merged.setIndex(new THREE.BufferAttribute(index, 1));
   if (!mergedMat) {
     mergedMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonGradient() });
     mergedMat.userData.shared = true;

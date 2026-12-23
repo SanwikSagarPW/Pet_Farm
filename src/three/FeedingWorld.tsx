@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { HAND_POINTER_ID, handState, type GestureDetail, type HandHoverDetail } from '../ar/handInput';
 import { useAR } from '../ar/arStore';
 import { audio } from '../audio/AudioEngine';
-import { getFood } from '../game/content';
+import { foods, getFood } from '../game/content';
 import { isInBowl } from '../game/FeedingSystem';
 import { useGame } from '../game/store';
 import type { Animal, PetMood } from '../game/types';
@@ -16,6 +16,7 @@ import { BITE_PERIOD } from './pets';
 import { occlusionHole } from './Occluder';
 import { heartTexture, makeBowl, questionTexture, sleepTexture, sprite } from './sprites';
 import { blobShadow, disposeObject, geo, toon } from './toon';
+import { screenRect } from '../utils/screenRect';
 
 /**
  * The feeding stage: pet + bowl + food + pet area, in "stage units" (pet ≈ 1 unit tall,
@@ -49,7 +50,7 @@ const ACT_MOOD: Record<Act, PetMood> = {
 };
 
 export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeight }: Props) {
-  const { gl, camera } = useThree();
+  const { gl, camera, scene } = useThree();
   const root = useRef<THREE.Group>(null!);
   const petHolder = useRef<THREE.Group>(null!);
   const foodHolder = useRef<THREE.Group>(null!);
@@ -110,7 +111,8 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   useEffect(() => {
     let alive = true;
     let model: PetModel | null = null;
-    createPetModel(animal).then((m) => {
+    createPetModel(animal).then(async (m) => {
+      await gl.compileAsync(m.root, camera, scene); // shaders build in the background, not during a frame
       if (!alive) return m.dispose();
       model = m;
       petHolder.current.add(m.root);
@@ -131,6 +133,7 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       }
       setPet(null);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animal, onPetHeight]);
 
   useEffect(() => {
@@ -146,6 +149,27 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       cache.clear();
     };
   }, []);
+
+  // Get one picture-textured and one built-in food ready while the pet says hello: together they
+  // cover every food shader, so the first food a child grabs doesn't make the picture stutter.
+  useEffect(() => {
+    if (!pet) return;
+    let alive = true;
+    const samples = [foods.find((f) => f.model.glb), foods.find((f) => !f.model.glb)];
+    const t = setTimeout(async () => {
+      for (const f of samples) {
+        if (!f || !alive || foodCache.current.has(f.id)) continue;
+        const o = await createFoodModel(f);
+        if (!alive || foodCache.current.has(f.id)) return disposeObject(o);
+        foodCache.current.set(f.id, o);
+        await gl.compileAsync(o, camera, scene);
+      }
+    }, 600);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [pet, gl, camera, scene]);
 
   const showFood = (id: string | undefined) => {
     const f = st.current.food;
@@ -195,7 +219,7 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     }
     return camera;
   };
-  const viewRect = () => (gl.xr.isPresenting ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight } : gl.domElement.getBoundingClientRect());
+  const viewRect = () => (gl.xr.isPresenting ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight } : screenRect(gl.domElement));
 
   const setRay = (x: number, y: number) => {
     const rect = viewRect();
@@ -241,7 +265,8 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   // Aim in screen pixels: a small or steeply tilted AR bowl should still be easy to hit.
   const aim = (x: number, y: number) => {
     const center = toScreen(BOWL);
-    const bounds = dropRing.current?.parentElement?.getBoundingClientRect();
+    const area = dropRing.current?.parentElement;
+    const bounds = area && screenRect(area);
     const radius = THREE.MathUtils.clamp(Math.min(window.innerWidth, window.innerHeight) * 0.18, 54, 84);
     if (bounds) {
       center.x = THREE.MathUtils.clamp(center.x, bounds.left + radius, bounds.right - radius);

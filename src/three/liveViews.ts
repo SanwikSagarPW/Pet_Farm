@@ -84,6 +84,7 @@ function getRenderer(w: number, h: number) {
   if (!renderer) {
     renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
     renderer.setClearColor(0x000000, 0);
+    renderer.debug.checkShaderErrors = import.meta.env.DEV; // reading the log back stalls the page
     renderer.domElement.addEventListener('webglcontextrestored', () => {
       for (const v of views.values()) v.dirty = true;
       wake();
@@ -164,17 +165,33 @@ export function setCardsStill(on: boolean) {
   wake();
 }
 
-// ---- Loading: one model at a time, only for cards that are on screen, with a breather in between. ----
-let queue = Promise.resolve();
+// ---- Loading: only cards that are on screen. A few at once, so downloads, pet workers and shader
+// compiles overlap, but each one's own work gets a separate task so taps are never held up. ----
+const LANES = 4;
+const waiting: View[] = [];
+let loading = 0;
 const breathe = () => new Promise<void>((r) => setTimeout(r));
 
 function enqueue(v: View) {
   if (v.queued) return;
   v.queued = true;
-  queue = queue
-    .then(() => (v.alive ? load(v) : undefined))
-    .catch((e) => console.warn('Preview failed', e))
-    .then(breathe);
+  waiting.push(v);
+  pump();
+}
+
+function pump() {
+  while (loading < LANES && waiting.length) {
+    const v = waiting.shift()!;
+    if (!v.alive) continue;
+    loading++;
+    void breathe()
+      .then(() => (v.alive ? load(v) : undefined))
+      .catch((e) => console.warn('Preview failed', e))
+      .then(() => {
+        loading--;
+        pump();
+      });
+  }
 }
 
 async function load(v: View) {
@@ -182,6 +199,7 @@ async function load(v: View) {
     const animal = getAnimal(v.id);
     if (!animal) return;
     const pet = await createPetModel(animal, true);
+    await prepare(pet.root, v);
     if (!v.alive) return pet.dispose();
     pet.update('idle', 0);
     v.obj = pet.root;
@@ -191,6 +209,7 @@ async function load(v: View) {
     const food = getFood(v.id);
     if (!food) return;
     const obj = await createFoodModel(food);
+    await prepare(obj, v);
     if (!v.alive) return disposeObject(obj);
     v.obj = obj;
     v.dispose = () => disposeObject(obj);
@@ -200,6 +219,9 @@ async function load(v: View) {
   v.onReady?.();
   wake();
 }
+
+/** Lets the GPU driver compile this model's shaders in the background instead of during its first draw. */
+const prepare = (obj: THREE.Object3D, v: View) => getRenderer(1, 1).compileAsync(obj, v.camera, scene);
 
 function frameObject(v: View) {
   const obj = v.obj!;

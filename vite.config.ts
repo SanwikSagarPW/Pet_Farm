@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -35,6 +36,31 @@ function mediapipeRuntime(): Plugin {
   };
 }
 
+/** Tells the service worker which files this build consists of (path ? content hash). */
+function serviceWorkerFiles(): Plugin {
+  let dir = '';
+  return {
+    name: 'service-worker-files',
+    apply: 'build',
+    configResolved(config) {
+      dir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const files: Record<string, string> = {};
+      for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+        if (!e.isFile() || e.name === 'sw.js' || e.name === '.nojekyll') continue;
+        const full = resolve(e.parentPath, e.name);
+        files[full.slice(dir.length + 1).split(sep).join('/')] = createHash('sha256').update(readFileSync(full)).digest('hex').slice(0, 8);
+      }
+      const sw = resolve(dir, 'sw.js');
+      const code = readFileSync(sw, 'utf8');
+      const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1)));
+      if (!code.includes('const FILES = {};')) throw new Error('public/sw.js: FILES placeholder not found');
+      writeFileSync(sw, code.replace('const FILES = {};', () => `const FILES = ${JSON.stringify(sorted)};`));
+    },
+  };
+}
+
 const BROWSERS = ['chrome >= 87', 'edge >= 88', 'firefox >= 78', 'safari >= 15', 'ios_saf >= 15', 'samsung >= 14', 'opera >= 73'];
 
 // HTTPS is required by phones for camera, motion sensors + WebXR. Use `npm run dev -- --host`
@@ -43,7 +69,7 @@ export default defineConfig(({ mode, command }) => ({
   // Relative base so the built site works from any sub-folder, e.g. GitHub Pages
   // (https://<user>.github.io/<repo>/), without hard-coding the repository name.
   base: command === 'build' ? './' : '/',
-  plugins: [react(), tailwindcss(), mediapipeRuntime(), ...(mode === 'test' ? [] : [basicSsl()])],
+  plugins: [react(), tailwindcss(), mediapipeRuntime(), serviceWorkerFiles(), ...(mode === 'test' ? [] : [basicSsl()])],
   css: {
     transformer: 'lightningcss',
     lightningcss: { targets: browserslistToTargets(browserslist(BROWSERS)) },

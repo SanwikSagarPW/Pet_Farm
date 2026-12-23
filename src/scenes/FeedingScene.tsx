@@ -67,7 +67,7 @@ export function FeedingScene() {
   const phase = useGame((s) => s.phase);
   const reactionDone = useGame((s) => s.reactionDone);
   const round = useGame((s) => s.round);
-  const { selectFood, go, closeFeedback, answerQuiz, finishRound } = useGame.getState();
+  const { go, closeFeedback, answerQuiz, finishRound } = useGame.getState();
   const food = foodId ? getFood(foodId) : undefined;
 
   const ar = useAR();
@@ -85,6 +85,10 @@ export function FeedingScene() {
   const [support, setSupport] = useState<ARSupport | null>(null);
   const [petHeight, setPetHeight] = useState(1);
   const busy = useRef(false);
+  // Always the same function, so the 18 basket cards aren't redrawn with every hint.
+  const pickFood = useCallback((id: string) => {
+    if (!useAR.getState().carry) useGame.getState().selectFood(id);
+  }, []);
   const [canvasKey, onCanvasCreated] = useContextRecovery(
     useCallback(({ gl: renderer }: RootState) => {
       gl.current = renderer;
@@ -430,9 +434,7 @@ export function FeedingScene() {
             animalId={animal.id}
             selectedId={foodId}
             disabled={ar.carry === 'flying'}
-            onSelect={(id) => {
-              if (!useAR.getState().carry) selectFood(id);
-            }}
+            onSelect={pickFood}
           />
         )}
         {/* Inside the overlay root so it also shows during WebXR. */}
