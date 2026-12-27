@@ -494,7 +494,7 @@ class Vision {
     raw = raw.filter((r) => r.p.length === 63 && r.p.every(Number.isFinite));
     if (!raw.length) {
       // Keep the last hands for a moment so one missed frame doesn't drop a held food.
-      if (now - this.lostAt > 220) this.hands = this.tracks = [];
+      if (now - this.lostAt > 700) this.hands = this.tracks = [];
       return;
     }
     this.lostAt = now;

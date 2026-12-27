@@ -152,10 +152,10 @@ export function startHandInput() {
 
   const loop = () => {
     const now = performance.now();
-    const hands = vision.hands.filter((h) => now - h.seenAt < 500 && h.size >= 12);
+    const hands = vision.hands.filter((h) => now - h.seenAt < 900 && h.size >= 12);
     // Keep ownership through size/order changes. Never let a second hand release a drag.
     let h = hands.find((hand) => hand.id === active?.id);
-    if (active && (!h || h.seenAt - active.seenAt >= 500)) cancel();
+    if (active && (!h || h.seenAt - active.seenAt >= 900)) cancel();
     h ??= hands.reduce<TrackedHand | undefined>((best, hand) => !best || hand.size > best.size ? hand : best, undefined);
     if (!h) return;
     if (h === active) return glide(h);
@@ -189,7 +189,7 @@ export function startHandInput() {
     if (!wasClosed || (pinching && !latch.pending)) steer(tx, ty);
     handCursor.visible = true;
     handCursor.tips = [h.pts[4], h.pts[8]];
-    handCursor.closeness = Math.max(0, Math.min(1, (0.7 - h.pinch) / 0.28));
+    handCursor.closeness = Math.max(0, Math.min(1, (0.85 - h.pinch) / 0.3));
 
     let target = wasClosed && pinching ? null : targetAt(cx, cy);
     if (target?.matches('[data-food]')) near = { el: target, t: now, x: cx, y: cy };
