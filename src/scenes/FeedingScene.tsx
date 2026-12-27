@@ -36,6 +36,7 @@ interface SceneProps {
   mode: ARMode | null;
   xr: XRHandles | null;
   orientation: React.RefObject<OrientationTracker | null>;
+  video: React.RefObject<HTMLVideoElement | null>;
   surface: React.RefObject<HTMLDivElement | null>;
   dropRing: React.RefObject<HTMLDivElement | null>;
   petHeight: number;
@@ -43,7 +44,7 @@ interface SceneProps {
   placed: boolean;
 }
 
-function SceneContent({ animal, mode, xr, orientation, surface, dropRing, petHeight, onPetHeight, placed }: SceneProps) {
+function SceneContent({ animal, mode, xr, orientation, video, surface, dropRing, petHeight, onPetHeight, placed }: SceneProps) {
   const world = (interactive: boolean) => <FeedingWorld animal={animal} surface={surface} dropRing={dropRing} interactive={interactive} onPetHeight={onPetHeight} />;
   if (mode === 'webxr' && xr)
     return (
@@ -53,7 +54,7 @@ function SceneContent({ animal, mode, xr, orientation, surface, dropRing, petHei
     );
   if (mode === 'surface')
     return (
-      <SurfaceRig orientation={orientation} petHeight={petHeight} realHeightM={animal.realHeightM}>
+      <SurfaceRig orientation={orientation} video={video} petHeight={petHeight} realHeightM={animal.realHeightM}>
         {world(placed)}
       </SurfaceRig>
     );
@@ -79,7 +80,6 @@ export function FeedingScene() {
   const [handsOn, setHandsOn] = useState(false);
   const [handsLoading, setHandsLoading] = useState(false);
   const gl = useRef<THREE.WebGLRenderer | null>(null);
-  const stream = useRef<MediaStream | null>(null);
   const orientation = useRef<OrientationTracker | null>(null);
   const [xr, setXr] = useState<XRHandles | null>(null);
   const [support, setSupport] = useState<ARSupport | null>(null);
@@ -111,8 +111,7 @@ export function FeedingScene() {
       void h?.end();
       return null;
     });
-    stopCamera(video.current, stream.current);
-    stream.current = null;
+    stopCamera(video.current);
   }, []);
 
   useEffect(() => () => void stopAR(), [stopAR]);
@@ -140,7 +139,7 @@ export function FeedingScene() {
         }, { once: true });
         setXr(h);
       } else {
-        stream.current = await startCamera(video.current!);
+        await startCamera(video.current!);
         if (mode === 'surface') {
           await motionAllowed;
           // Trust real sensor data rather than the permission answer (browsers differ here).
@@ -180,8 +179,7 @@ export function FeedingScene() {
       console.warn(`AR mode ${mode} failed`, e);
       orientation.current?.stop();
       orientation.current = null;
-      stopCamera(video.current, stream.current);
-      stream.current = null;
+      stopCamera(video.current);
       setXr((h) => {
         void h?.end();
         return null;
@@ -274,6 +272,7 @@ export function FeedingScene() {
             mode={ar.status === 'running' || ar.mode === 'camera' ? ar.mode : null}
             xr={xr}
             orientation={orientation}
+            video={video}
             surface={surface}
             dropRing={dropRing}
             petHeight={petHeight}

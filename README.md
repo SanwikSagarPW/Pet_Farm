@@ -25,8 +25,9 @@ terminal and accept the certificate warning.
 ```bash
 npm run build     # validates content, type-checks, builds to docs/
 npm run preview   # serve the production build
-npm test          # unit tests (feeding rules, learning, progress, hand controls)
+npm test          # unit tests (feeding rules, learning, progress, hand controls, AR maths)
 npm run validate  # check all JSON content only
+npm run playthrough  # plays every pet in Edge/Chrome with a fake camera; fails on errors or too many draw calls
 ```
 
 Deploy `docs/` to any static HTTPS host (GitHub Pages, Netlify, Cloudflare Pages, …). The build
@@ -37,7 +38,7 @@ uses relative paths, so it also works from a sub-folder.
 One-time setup: **Settings → Pages → Build and deployment → Source: Deploy from a branch**.
 Choose **main** and **/docs**, then **Save**. Open `https://sanwiksagarpw.github.io/Pet_Farm/` on the phone.
 
-For each release run `npm test` and `npm run build` locally, then commit the source changes
+For each release run `npm test`, `npm run playthrough` and `npm run build` locally, then commit the source changes
 and the entire regenerated `docs/` folder together (including deleted bundles) and push to `main`.
 Pages serves those files directly; it does not compile the TypeScript. Do not edit `docs/` by hand.
 
@@ -110,7 +111,7 @@ src/
   scenes/     The 4 screens: PetSelection, FoodSelection, Feeding, Results
   components/ UI (cards, badges, panels, quiz, tray, sheets)
   game/       Pure logic: content registry, FeedingSystem, LearningSystem, nutrition, progress, store
-  ar/         capabilities, WebXR session, motion-sensor tracking, camera, AR state
+  ar/         capabilities, WebXR session, camera, motion sensors, floor finding, vision, hand input, AR state
   three/      3D: procedural pets/foods, pet area, feeding stage, AR rigs, thumbnails
   audio/      CC0 music + sound effects played with Web Audio (files in public/audio, credits in CREDITS.txt)
   data/       animals.json, foods.json, feedingRules.json, challenges.json
@@ -119,14 +120,19 @@ scripts/      validate-content.mjs, smooth-foods.mjs
 
 ## Performance notes
 
-Phones come first: all workload settings live in `src/quality.ts`.
+Phones come first: all workload settings live in `src/quality.ts`. Add `?stats` to the address to see frame rate, slowest frame, draw calls, quality step, vision timings and the graphics chip on any device.
+
+- **Idle:** in Camera Play the 3D picture is drawn at half rate while nothing is going on (`three/pace.ts`); a touch, a hand or any action brings back the full rate. Other AR modes follow the phone, so they never slow down.
+- **Reduce motion:** with the system setting on, 3D cards hold still, and the waiting food, bowl wobble and butterfly calm down.
 
 - **Device tiers:** `low`, `mid` and `high` set pixel ratio, mesh detail, fur layers, camera size and vision rate. Phones and tablets never get `high`, whatever their specs say, and budget phones are recognised by their graphics chip. `low` runs at a steady 30 fps, and its 3D cards are drawn once and then hold still, so menus use no GPU at all. Add `?quality=low` (or `mid`, `high`) to the address to test a tier.
 - **Governor** (`src/three/PerfGovernor.tsx`): if frames keep arriving late, it lowers resolution, then fur layers and edge sharpening, then settles on a steady 30 fps. It never steps back up, so the picture doesn't flicker between settings.
 - **One loop** (`src/frameLoop.ts`): vision, gestures, cursor, 3D and cards share a single `requestAnimationFrame` loop in a fixed order, capped at 60 fps. In WebXR the AR clock drives it.
-- **Pets:** meshes are built side by side in up to 3 Web Workers (`petBake.worker.ts`), depending on the phone's cores, and packed into small vertex formats there (40 bytes per point instead of 92). The workers close again when they are done. Colour noise is baked into the vertices, fur is one instanced draw call with the outer layers first, and touches test a simple egg shape instead of every triangle.
-- **Scenery:** everything in a world that never moves is one mesh and one draw call (`flatten` in `environments/index.ts`). There are no decorative particles; crumbs, sparkles and hearts only appear as feedback and cost nothing in between.
-- **Foods:** the GLBs are smoothed ahead of time (`npm run smooth-foods`), share one picture on the GPU, and load only the decoders they need (currently none).
+- **Pets:** meshes are built side by side in up to 3 Web Workers (`petBake.worker.ts`), depending on the phone's cores, and packed into small vertex formats there (40 bytes per point instead of 92). The workers close again when they are done. Colour noise is baked into the vertices, and touches test a simple egg shape instead of every triangle. Fur is one instanced draw call with the outer layers first; bare triangles are sorted to the end of the list so the fur skips them. Eyes, nose, whiskers and other small parts are one more skinned mesh, so a whole pet is at most four draw calls.
+- **Scenery:** a whole world is two draw calls (`flatten` in `environments/index.ts`): everything that never moves is one mesh, and everything that does (props, butterfly) is one skinned mesh that the GPU puts in place. Animations still just turn and move groups. Props are tapped through one invisible box each.
+- **Particles** (`src/three/particles.ts`): crumbs, sparkles, hearts, water drops and hint dots fly along formulas in two small shaders. The page only sets the time. They only appear as feedback and cost nothing in between.
+- **Foods:** the GLBs are smoothed ahead of time (`npm run smooth-foods`), share one picture on the GPU, and load only the decoders they need (currently none). They have no normals: the GPU works those out per triangle, which takes a fifth of the memory. Built-in foods are merged once and every copy shares the result.
+- **Shapes and noise** (`src/three/toon.ts`): merged points are 28 bytes, flat lids only have points on their outline and are filled with big triangles (slivers are slow to draw), and colour noise is one read from a 32 kB 3D texture instead of eight hashes per pixel.
 - **No stalls:** shaders compile in the background before a model is first shown, WebXR camera pictures are copied out asynchronously, and element positions are cached (`utils/screenRect.ts`) so drawing never forces a page layout.
 - **Memory:** the vision models are the biggest item. They stay loaded between rounds, but are unloaded 20 seconds after the game goes to the background outside AR, or after 3 minutes without AR. Music is decoded at half rate.
 - **Cards** (`src/three/liveViews.ts`): a few load at once. Each 3D card has its own small canvas, loads only when visible and is redrawn only when it moves. During AR on phones the cards hold still.
@@ -172,12 +178,16 @@ A service worker (`public/sw.js`) stores the game on the first visit, so it also
 
 All vision runs on the device using MediaPipe (Apache-2.0): a selfie segmenter and a hand landmarker (21 points per hand). Nothing is recorded or sent anywhere.
 
-- **Works everywhere:** the models (`public/models`) and the WASM runtime (copied from `node_modules` into `mediapipe/` at build time) come from the game's own site, with the CDN as a backup. The service worker keeps them, so hands work offline and behind CDN blocks. On good connections they are stored in the background after the first visit. Hands start loading on the food screen, so they are usually ready when AR opens. On slow connections and the weakest phones they load when AR starts ("Getting hand magic ready…", touch works meanwhile), and loading retries when the connection comes back.
+- **Works everywhere:** the models (`public/models`) and the WASM runtime (copied from `node_modules` into `mediapipe/` at build time) come from the game's own site, with the CDN as a backup. The service worker keeps them, so hands work offline and behind CDN blocks. On good connections they are stored in the background once a child has picked a pet (about 10 MB to download; never on mobile data where the browser says so). Hands start loading on the food screen, so they are usually ready when AR opens. On slow connections and the weakest phones they load when AR starts ("Getting hand magic ready…", touch works meanwhile), and loading retries when the connection comes back.
 - **Every device:** the models run in a Web Worker (`vision.worker.ts`). On browsers without module workers the same code (`visionCore.ts`) runs on the main thread at a gentler rate. How hard they work depends on the device tier (see Performance notes); the weakest devices skip the person mask but keep hands. GPU is used when possible, with CPU fallback per model.
 
-- **Occlusion and edges:** the smoothed person mask is combined with tapered fingers drawn from hand landmarks. On hand-only devices the mask follows the camera aspect ratio. With a camera guide, `src/three/Occluder.tsx` refines the edges against the camera colours.
+- **Occlusion and edges** (`src/three/cutout.ts`, all on the GPU):
+  - *People:* each new mask is sharpened once against the colours of the picture it was made from. Per screen frame only the thin band along the outline is worked on: the mask's gradient is a vector pointing into the person, which gives the person and background colours on both sides, and the live camera pixel is placed between them. That keeps the cut on the real edge even if the person moved since the mask was made.
+  - *Hands:* tapered capsules between the 21 tracked points, drawn as shapes at full screen resolution, drawn in where the picture isn't this hand's skin colour.
+  - The person model works on 256×256 pictures. MediaPipe scales its mask up to whatever size it is given, so bigger pictures only cost time (`PERSON_SIZE`).
+- **Lining up with the picture on screen** (`src/ar/motion.ts`): every result remembers when its camera picture was taken and where the phone pointed. Hands are followed as one movement vector plus a smoothed shape, projected ahead to the picture on screen, and turns of the phone are taken out of hands and masks exactly.
 - **Play with real hands** (`src/ar/handInput.ts`): the ring reaches screen edges before the fingers leave the camera frame. Pinch to grab a food immediately or press buttons, props and quiz answers. Wave an open hand over the pet to pet it.
-- **Tracking:** each hand has its own position filter. The cursor stays with the same track during a drag. Pinches use 3D finger bends and distances when available, with distinct close/open thresholds and confirmation across camera frames. Losing tracking cancels the drag instead of feeding. Show an open hand before trying again.
+- **Tracking:** each hand has its own position filter, and the cursor keeps gliding with the hand between two looks of the model. The cursor stays with the same track during a drag. Pinches use 3D finger bends and distances when available, with distinct close/open thresholds and confirmation across camera frames. Losing tracking cancels the drag instead of feeding. Show an open hand before trying again.
 - **Hand tricks** (`src/ar/gestures.ts` recognises the hand shape, `handInput.ts` the motion):
   - Hold a flat open hand still: the pet hops onto your palm and rides along. Close your hand or take it away and it hops back down.
   - Wave: the pet waves back. (Stroking back and forth on the pet itself is petting.)
@@ -186,6 +196,12 @@ All vision runs on the device using MediaPipe (Apache-2.0): a selfie segmenter a
   - Clap: every prop in the world plays at once. Fist: nap time (tap or pet it to wake it up).
 - **WebXR phones:** the game asks for `camera-access` so hands and people work in full AR too. If it isn't granted, use touch or choose **Use hand play** to switch to Camera Play when available.
 
+## Camera
+
+`src/ar/camera.ts` asks for a size the camera chip delivers directly (`resizeMode: 'none'`), so the browser doesn't rescale frames on the processor, and leaves focus, exposure and white balance on automatic. It reopens the camera if another app took it away. `picture` says which camera picture is on screen and when it was taken.
+
+Every phone needs a different time from sensor to screen. In Floor AR `src/ar/delay.ts` measures it from the first few turns of the phone, by matching how the picture shifts with what the motion sensors said. The pet is then drawn where the phone pointed when the picture was taken, so it sticks to the floor.
+
 ## Floor detection
 
-In WebXR, 9 hit-test rays fan out around the screen centre. Floor points that disagree with the median height are rejected, the floor height is smoothed over time, and a spot only counts as found once several rays agree for a few frames. The scan dots are shown around the reticle. After placing, the pet stays on an anchor, or the floor height keeps refining if anchors aren't supported.
+In WebXR (`src/ar/floor.ts`), 9 hit-test rays fan out around the screen centre. Floor points that disagree with the median height are rejected, the floor height is smoothed over time, and a spot only counts as found once several rays agree for a few frames. The scan dots are shown around the reticle. After placing, the pet is tied to the detected surface by an anchor and the rays stop, which leaves ARCore more time for tracking. Without anchors the rays keep refining the floor height, ignoring other surfaces such as a table in view. Depth sensing is only requested when the phone can keep it on the GPU, because three.js can't use it otherwise.

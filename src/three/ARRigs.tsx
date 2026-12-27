@@ -1,17 +1,25 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import * as THREE from 'three';
+import { quality } from '../quality';
 import { SURFACE_HEIGHT_M, useAR } from '../ar/arStore';
+import { picture } from '../ar/camera';
+import { matchCameraToSensors } from '../ar/delay';
+import { FloorFinder } from '../ar/floor';
+import { coverFov, fitFrame, steadyTurn } from '../ar/motion';
 import type { OrientationTracker } from '../ar/orientation';
 import { vision } from '../ar/vision';
+import { PERSON_SIZE } from '../ar/visionCore';
 import type { XRHandles } from '../ar/webxr';
 import { useStageCamera } from './Environment';
+import { xrPicture } from './Occluder';
+import { CameraCopy, pictureTarget } from './screenPass';
 import { disposeObject } from './toon';
 
 // ---------------------------------------------------------------------------------------
-// Mode A – WebXR: many hit-test rays find the floor, outliers are rejected and the result
-// is smoothed over time; the pet is placed with a button and kept in place by an anchor.
-// When the phone grants camera access, frames are also handed to the vision system.
+// Mode A – WebXR: many hit-test rays find the floor (ar/floor.ts); the pet is placed with a
+// button and fixed to the detected surface by an anchor. The rays then stop, which gives ARCore
+// more time for tracking. When the phone grants camera access, frames go to the vision system.
 // ---------------------------------------------------------------------------------------
 const MAX_POINTS = 9;
 
@@ -45,172 +53,166 @@ export function WebXRRig({ xr, petHeight, realHeightM, children }: { xr: XRHandl
   );
 
   // Camera frame read-back (WebXR camera-access) for hand tracking + person masking.
-  const grab = useMemo(() => {
-    const rt = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false });
-    const mat = new THREE.ShaderMaterial({
-      uniforms: { tCam: { value: null } },
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = vec2(uv.x, 1.0 - uv.y); gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: 'uniform sampler2D tCam; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tCam, vUv); }',
-      depthTest: false,
-      depthWrite: false,
-    });
-    const scene = new THREE.Scene();
-    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
-    quad.frustumCulled = false;
-    scene.add(quad);
-    return { rt, mat, scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
-  }, []);
-  useEffect(() => () => (grab.rt.dispose(), grab.mat.dispose()), [grab]);
+  const grab = useMemo(() => ({ copy: new CameraCopy(), hand: pictureTarget(), body: pictureTarget(PERSON_SIZE, PERSON_SIZE) }), []);
+  useEffect(
+    () => () => {
+      xrPicture.texture = null;
+      grab.copy.dispose();
+      grab.hand.dispose();
+      grab.body.dispose();
+    },
+    [grab],
+  );
 
-  const st = useRef({
-    has: false,
-    target: new THREE.Vector3(),
-    smooth: new THREE.Vector3(),
-    floorY: 0,
-    floorKnown: false,
-    centerHit: null as XRHitTestResult | null,
-    stable: 0,
-    wantAnchor: false,
-  });
+  const floor = useMemo(() => new FloorFinder(), []);
   const anchor = useRef<XRAnchor | null>(null);
+  /** The pet's place as seen from its anchor, and the anchor's direction when it was made. */
+  const held = useRef({ want: false, made: null as Promise<XRAnchor> | null, offset: new THREE.Vector3(), yaw: 0 });
   const baseYaw = useRef(0);
   const placeRequest = useAR((s) => s.placeRequest);
   const placed = useAR((s) => s.placed);
-  const tmp = useMemo(() => ({ m: new THREE.Matrix4(), p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3(), up: new THREE.Vector3(), pts: Array.from({ length: MAX_POINTS }, () => new THREE.Vector3()), ys: [] as number[] }), []);
+  const tmp = useMemo(() => ({ m: new THREE.Matrix4(), p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3(), up: new THREE.Vector3(), pts: Array.from({ length: MAX_POINTS }, () => new THREE.Vector3()), hits: [] as XRHitTestResult[] }), []);
+
+  const letGo = () => {
+    anchor.current?.delete?.();
+    anchor.current = null;
+    held.current.want = false;
+    held.current.made = null;
+  };
 
   // Place the stage at the smoothed floor point, facing the player.
   useEffect(() => {
-    const s = st.current;
-    if (!placeRequest || !s.has) return;
-    stage.current.position.copy(s.smooth);
+    if (!placeRequest || !floor.hasSpot) return;
+    stage.current.position.copy(floor.spot);
     const cam = gl.xr.getCamera().position;
-    baseYaw.current = Math.atan2(cam.x - s.smooth.x, cam.z - s.smooth.z);
-    anchor.current?.delete?.();
-    anchor.current = null;
-    s.wantAnchor = true; // anchors must be created inside an XR frame
+    baseYaw.current = Math.atan2(cam.x - floor.spot.x, cam.z - floor.spot.z);
+    letGo();
+    held.current.want = true; // anchors must be created inside an XR frame
     useAR.getState().set({ placed: true });
-  }, [placeRequest, gl]);
+  }, [placeRequest, gl, floor]);
 
   useEffect(() => {
-    if (!placed) {
-      anchor.current?.delete?.();
-      anchor.current = null;
-    }
-  }, [placed]);
-  useEffect(() => () => anchor.current?.delete?.(), []);
+    if (placed) return;
+    letGo();
+    floor.reset();
+    void xr.startHits();
+  }, [placed, xr, floor]);
+  useEffect(() => letGo, []);
 
-  useFrame((_, __, frame?: XRFrame) => {
+  useFrame((_, dt, frame?: XRFrame) => {
     if (!frame) return;
     const refSpace = gl.xr.getReferenceSpace();
     if (!refSpace) return;
-    const s = st.current;
     const { placed: isPlaced, rotation, sizeBoost, surfaceFound } = useAR.getState();
 
-    // ---- 1. Collect horizontal floor points from every ray ----
-    let n = 0;
-    let centerIdx = -1;
-    s.centerHit = null;
-    xr.hitSources.forEach((src, i) => {
-      const hit = frame.getHitTestResults(src)[0];
-      const pose = hit?.getPose(refSpace);
-      if (!pose || n >= MAX_POINTS) return;
-      tmp.m.fromArray(pose.transform.matrix).decompose(tmp.p, tmp.q, tmp.s);
-      if (tmp.up.set(0, 1, 0).applyQuaternion(tmp.q).y < 0.85) return; // floors and tables only
-      tmp.pts[n].copy(tmp.p);
-      if (i === 0) {
-        centerIdx = n;
-        s.centerHit = hit;
-      }
-      n++;
-    });
-
-    // ---- 2. Robust floor height: median, then drop points that disagree ----
-    let inliers = 0;
-    if (n) {
-      tmp.ys.length = 0;
-      for (let i = 0; i < n; i++) tmp.ys.push(tmp.pts[i].y);
-      tmp.ys.sort((a, b) => a - b);
-      const med = tmp.ys[n >> 1];
-      let sy = 0, sx = 0, sz = 0;
-      for (let i = 0; i < n; i++) {
-        const p = tmp.pts[i];
-        if (Math.abs(p.y - med) > 0.04) continue;
-        sy += p.y;
-        sx += p.x;
-        sz += p.z;
-        points.setMatrixAt(inliers, tmp.m.makeTranslation(p.x, p.y + 0.002, p.z));
-        inliers++;
-      }
-      if (inliers) {
-        const y = sy / inliers;
-        s.floorY = s.floorKnown ? s.floorY + (y - s.floorY) * 0.15 : y;
-        s.floorKnown = true;
-        const c = centerIdx >= 0 && Math.abs(tmp.pts[centerIdx].y - med) <= 0.04 ? tmp.pts[centerIdx] : tmp.p.set(sx / inliers, y, sz / inliers);
-        s.target.set(c.x, s.floorY, c.z);
-      }
-      points.count = isPlaced ? 0 : inliers;
-      points.instanceMatrix.needsUpdate = true;
-    } else points.count = 0;
-
-    // Need agreement from several rays for a few frames before calling it a floor.
-    const good = inliers >= Math.min(3, xr.hitSources.length);
-    s.stable = good ? Math.min(s.stable + 1, 30) : Math.max(0, s.stable - 2);
-    const found = s.stable >= 4;
-
+    // ---- 1. Collect horizontal floor points from every ray, and agree on one floor ----
+    if (xr.hitSources.length) {
+      let n = 0, center = -1;
+      xr.hitSources.forEach((src, i) => {
+        const hit = frame.getHitTestResults(src)[0];
+        const pose = hit?.getPose(refSpace);
+        if (!pose || n >= MAX_POINTS) return;
+        tmp.m.fromArray(pose.transform.matrix).decompose(tmp.p, tmp.q, tmp.s);
+        if (tmp.up.set(0, 1, 0).applyQuaternion(tmp.q).y < 0.85) return; // floors and tables only
+        tmp.pts[n].copy(tmp.p);
+        tmp.hits[n] = hit;
+        if (i === 0) center = n;
+        n++;
+      });
+      floor.update(tmp.pts, n, center, xr.hitSources.length, dt);
+    }
     if (!isPlaced) {
-      if (good) {
-        if (!s.has) s.smooth.copy(s.target);
-        else s.smooth.lerp(s.target, 0.3);
-        s.has = true;
+      for (let i = 0; i < floor.count; i++) {
+        const p = tmp.pts[floor.inliers[i]];
+        points.setMatrixAt(i, tmp.m.makeTranslation(p.x, p.y + 0.002, p.z));
       }
-      reticle.visible = found;
-      reticle.position.copy(s.smooth);
-      (reticle.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.set(inliers >= 5 ? '#4FC77C' : '#F5CB69');
-      if (found !== surfaceFound) useAR.getState().set({ surfaceFound: found });
-    } else reticle.visible = false;
+      points.count = floor.count;
+      points.instanceMatrix.needsUpdate = true;
+      reticle.position.copy(floor.spot);
+      (reticle.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.set(floor.count >= 5 ? '#4FC77C' : '#F5CB69');
+      if (floor.found !== surfaceFound) useAR.getState().set({ surfaceFound: floor.found });
+    } else points.count = 0;
+    reticle.visible = !isPlaced && floor.found;
 
-    // ---- 3. Keep the placed pet on the floor ----
-    if (isPlaced && s.wantAnchor) {
-      s.wantAnchor = false;
-      const p = stage.current.position;
-      frame.createAnchor?.(new XRRigidTransform({ x: p.x, y: p.y, z: p.z }), refSpace)?.then((a) => (anchor.current = a)).catch(() => undefined);
+    // ---- 2. Keep the placed pet on the floor ----
+    const at = stage.current.position;
+    const hold = held.current;
+    if (isPlaced && hold.want) {
+      hold.want = false;
+      // Tied to the detected surface itself where possible, so it follows as ARCore gets to know the
+      // room better. Otherwise a free point in space.
+      let nearest = -1, best = 0.6;
+      for (let i = 0; i < floor.count; i++) {
+        const d = tmp.pts[floor.inliers[i]].distanceTo(at);
+        if (d < best) {
+          best = d;
+          nearest = floor.inliers[i];
+        }
+      }
+      const loose = () => frame.createAnchor?.(new XRRigidTransform({ x: at.x, y: at.y, z: at.z }), refSpace);
+      let made: Promise<XRAnchor> | undefined;
+      try {
+        made = (nearest >= 0 && tmp.hits[nearest].createAnchor?.()) || loose();
+      } catch {
+        made = loose();
+      }
+      hold.yaw = NaN; // measured from the anchor's first pose
+      hold.made = made ?? null;
+      made
+        ?.then((a) => {
+          if (hold.made !== made) return a.delete(); // the pet was moved meanwhile
+          anchor.current = a;
+          xr.stopHits();
+        })
+        .catch(() => undefined);
     }
-    if (isPlaced && anchor.current && frame.trackedAnchors?.has(anchor.current)) {
-      const pose = frame.getPose(anchor.current.anchorSpace, refSpace);
-      if (pose) stage.current.position.set(pose.transform.position.x, pose.transform.position.y, pose.transform.position.z);
-    } else if (isPlaced && s.floorKnown) {
-      // No anchor support: keep refining the height as more of the floor is seen.
-      stage.current.position.y += (s.floorY - stage.current.position.y) * 0.05;
-    }
+    if (isPlaced && anchor.current) {
+      const pose = frame.trackedAnchors?.has(anchor.current) ? frame.getPose(anchor.current.anchorSpace, refSpace) : undefined;
+      // While the anchor can't be seen the pet simply stays where it is.
+      if (pose) {
+        tmp.m.fromArray(pose.transform.matrix).decompose(tmp.p, tmp.q, tmp.s);
+        const turned = tmp.up.set(1, 0, 0).applyQuaternion(tmp.q);
+        const yaw = Math.atan2(-turned.z, turned.x);
+        if (Number.isNaN(hold.yaw)) {
+          hold.yaw = yaw - baseYaw.current;
+          hold.offset.copy(at).sub(tmp.p).applyQuaternion(tmp.q.invert());
+        } else {
+          // Small corrections glide, a big one (tracking was lost and found again) jumps.
+          tmp.p.add(tmp.up.copy(hold.offset).applyQuaternion(tmp.q));
+          at.lerp(tmp.p, at.distanceTo(tmp.p) > 0.3 ? 1 : 1 - Math.exp(-dt * 10));
+          baseYaw.current = yaw - hold.yaw;
+        }
+      }
+    } else if (isPlaced) at.y = floor.settle(at.y, dt); // no anchor support: keep refining the height
     stage.current.visible = isPlaced;
     stage.current.rotation.y = baseYaw.current + THREE.MathUtils.degToRad(rotation);
     stage.current.scale.setScalar((realHeightM / petHeight) * sizeBoost);
 
-    // ---- 4. Hand the camera picture to the vision system ----
-    if (xr.cameraAccess && vision.wantsFrame()) {
-      const view = frame.getViewerPose(refSpace)?.views[0] as (XRView & { camera?: { width: number; height: number } }) | undefined;
-      const tex = view?.camera && (gl.xr as unknown as { getCameraTexture?: (c: unknown) => THREE.Texture | undefined }).getCameraTexture?.(view.camera);
-      if (view?.camera && tex) {
-        const tw = Math.min(480, vision.frameSize), th = Math.round((tw * view.camera.height) / view.camera.width);
-        if (grab.rt.width !== tw || grab.rt.height !== th) grab.rt.setSize(tw, th);
-        grab.mat.uniforms.tCam.value = tex;
-        const prev = gl.getRenderTarget();
-        gl.xr.enabled = false; // render the quad with our own camera, not the XR one
-        gl.setRenderTarget(grab.rt);
-        gl.render(grab.scene, grab.cam);
-        // Copied out in the background: waiting for the GPU here would hold up the AR picture.
-        const deliver = vision.beginFrame();
-        const pixels = new Uint8Array(tw * th * 4);
-        gl.readRenderTargetPixelsAsync(grab.rt, 0, 0, tw, th, pixels).then(
-          () => deliver(new ImageData(new Uint8ClampedArray(pixels.buffer), tw, th)),
-          () => deliver(null),
-        );
-        gl.setRenderTarget(prev);
-        gl.xr.enabled = true;
-      }
-    }
+    // ---- 3. Hand the camera picture to the vision system ----
+    if (!xr.cameraAccess) return;
+    const wants = vision.wantsFrame();
+    if (!wants && xrPicture.texture) return;
+    const camera = (frame.getViewerPose(refSpace)?.views[0] as (XRView & { camera?: { width: number; height: number } }) | undefined)?.camera;
+    const tex = camera && (gl.xr as unknown as { getCameraTexture?: (c: unknown) => THREE.Texture | undefined }).getCameraTexture?.(camera);
+    if (!camera || !tex) return;
+    xrPicture.texture = tex;
+    xrPicture.width = camera.width;
+    xrPicture.height = camera.height;
+    if (!wants) return;
+    const deliver = vision.beginFrame(camera.width, camera.height);
+    // Copied out in the background: waiting for the GPU here would hold up the AR picture.
+    const read = (target: THREE.WebGLRenderTarget) => {
+      grab.copy.run(gl, tex, target, true);
+      const { width: w, height: h } = target;
+      const memory = vision.memory(w * h * 4);
+      return gl.readRenderTargetPixelsAsync(target, 0, 0, w, h, new Uint8Array(memory)).then(
+        () => new ImageData(new Uint8ClampedArray(memory), w, h),
+        () => null,
+      );
+    };
+    if (wants.hands) grab.hand.setSize(...fitFrame(camera.width, camera.height, quality.vision.frameSize));
+    void Promise.all([wants.hands ? read(grab.hand) : null, wants.seg ? read(grab.body) : null]).then(([hand, body]) => deliver(hand, body));
   });
-
   return (
     <>
       <primitive object={reticle} />
@@ -221,11 +223,14 @@ export function WebXRRig({ xr, petHeight, realHeightM, children }: { xr: XRHandl
     </>
   );
 }
+
 // ---------------------------------------------------------------------------------------
 // Mode B – Floor AR (any phone, no marker): the motion sensors aim the 3D camera, the
 // child points at the floor/table and places the pet there. Rotation-tracked only.
+// The 3D camera points where the phone did when the picture on screen was taken, and sees the
+// same angle as the visible part of that picture, so the pet doesn't swim over the floor.
 // ---------------------------------------------------------------------------------------
-export function SurfaceRig({ orientation, petHeight, realHeightM, children }: { orientation: RefObject<OrientationTracker | null>; petHeight: number; realHeightM: number; children: ReactNode }) {
+export function SurfaceRig({ orientation, video, petHeight, realHeightM, children }: { orientation: RefObject<OrientationTracker | null>; video: RefObject<HTMLVideoElement | null>; petHeight: number; realHeightM: number; children: ReactNode }) {
   const { camera, size } = useThree();
   const stage = useRef<THREE.Group>(null!);
   const reticle = useMemo(() => {
@@ -239,19 +244,32 @@ export function SurfaceRig({ orientation, petHeight, realHeightM, children }: { 
   }, []);
   useEffect(() => () => disposeObject(reticle), [reticle]);
 
+  useEffect(() => {
+    if (video.current && orientation.current) return matchCameraToSensors(video.current, orientation.current.history);
+  }, [video, orientation]);
+
   const placeRequest = useAR((s) => s.placeRequest);
-  const tmp = useMemo(() => ({ ray: new THREE.Ray(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit: new THREE.Vector3(), last: new THREE.Vector3(), has: false, dir: new THREE.Vector3() }), []);
+  const tmp = useMemo(() => ({ ray: new THREE.Ray(), plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit: new THREE.Vector3(), last: new THREE.Vector3(), has: false, dir: new THREE.Vector3(), turn: new THREE.Quaternion() }), []);
   const yaw = useRef(0);
 
   useLayoutEffect(() => {
     const cam = camera as THREE.PerspectiveCamera;
-    // Typical phone back camera, after the video is cropped to fill a portrait screen.
-    cam.fov = size.width < size.height ? 62 : 45;
-    cam.near = 0.01;
-    cam.far = 30;
+    const v = video.current;
+    const lens = () => {
+      cam.fov = v?.videoWidth ? coverFov(size.width, size.height, v.videoWidth, v.videoHeight) : 62;
+      cam.near = 0.01;
+      cam.far = 30;
+      cam.updateProjectionMatrix();
+    };
     cam.position.set(0, SURFACE_HEIGHT_M[useAR.getState().surfaceHeight], 0);
-    cam.updateProjectionMatrix();
-  }, [camera, size]);
+    lens();
+    v?.addEventListener('resize', lens); // the picture turns with the phone
+    vision.setTurns(orientation.current?.history ?? null, cam.projectionMatrix);
+    return () => {
+      v?.removeEventListener('resize', lens);
+      vision.setTurns(null, null);
+    };
+  }, [camera, size, video, orientation]);
 
   useEffect(() => {
     if (!placeRequest || !tmp.has) return;
@@ -260,10 +278,10 @@ export function SurfaceRig({ orientation, petHeight, realHeightM, children }: { 
     useAR.getState().set({ placed: true });
   }, [placeRequest, camera, tmp]);
 
-  useFrame(() => {
+  useFrame((_, dt) => {
     const o = orientation.current;
     const { placed, rotation, sizeBoost, surfaceFound, surfaceHeight } = useAR.getState();
-    if (o?.hasData()) camera.quaternion.slerp(o.quaternion, 0.35);
+    if (o?.hasData()) steadyTurn(camera.quaternion, o.history.sample(picture.at, tmp.turn), dt);
     camera.position.set(0, SURFACE_HEIGHT_M[surfaceHeight], 0);
     camera.updateMatrixWorld();
 
@@ -277,7 +295,7 @@ export function SurfaceRig({ orientation, petHeight, realHeightM, children }: { 
       if (found) {
         // Smooth out sensor jitter so the reticle glides instead of shaking.
         if (!tmp.has) tmp.last.copy(tmp.hit);
-        else tmp.last.lerp(tmp.hit, 0.25);
+        else tmp.last.lerp(tmp.hit, 1 - Math.exp(-dt * 17));
         tmp.has = true;
         reticle.position.copy(tmp.last);
       }

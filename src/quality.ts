@@ -32,9 +32,10 @@ export interface Quality {
   sharpEdges: boolean;
   /** WebXR render resolution relative to the device default. */
   xrScale: number;
+  /** A size camera chips deliver directly, so nothing has to rescale it before it reaches the GPU. */
   camera: { width: number; height: number };
   vision: {
-    /** Long side of analysed frames, px. */
+    /** Long side of the picture hands are looked for in, px (for 16:9; other shapes get as many pixels). People use PERSON_SIZE. */
     frameSize: number;
     /** ms between hand checks while a hand is in view, and while there is none. */
     handMs: number;
@@ -56,7 +57,7 @@ const TIERS: Record<Tier, Quality> = {
   },
   mid: {
     tier: 'mid', dpr: 1.5, petCell: 0.021, shells: 7, cardShells: 4, strands: 90, foodSmoothing: 1, cardsPerFrame: 1, fps: 60, cardsMove: 'notInAR', sharpEdges: true, xrScale: 0.85,
-    camera: { width: 960, height: 540 },
+    camera: { width: 1280, height: 720 },
     vision: { frameSize: 480, handMs: 50, idleMs: 180, personMs: 100, hands: 1, together: false },
   },
   high: {
@@ -114,8 +115,9 @@ export const perf = {
   visionSlowdown: 1,
 };
 
+const lowerDpr = (min: number) => () => (perf.dpr = Math.max(min, perf.dpr * 0.8));
 const STEPS: Array<() => void> = [
-  () => (perf.dpr = Math.max(0.8, perf.dpr * 0.8)),
+  lowerDpr(0.8),
   () => {
     perf.fur = 0.6;
     perf.sharpEdges = false;
@@ -125,18 +127,22 @@ const STEPS: Array<() => void> = [
     perf.fps = 30;
     perf.visionSlowdown = 1.4;
   },
-  () => (perf.dpr = Math.max(0.7, perf.dpr * 0.8)),
+  lowerDpr(0.7),
   () => {
     perf.fur = 0.4;
     perf.visionSlowdown = 2;
   },
 ];
 
+/** Steps that only change the page's 3D resolution. WebXR has its own, fixed when it starts (`xrScale`). */
+const DPR_ONLY = [0, 3];
+
 /** Drops one step. Returns false when there is nothing left to give up. */
-export function stepDown() {
-  const step = STEPS[perf.level];
-  if (!step) return false;
-  step();
-  perf.level++;
+export function stepDown(inXR = false) {
+  do {
+    const step = STEPS[perf.level];
+    if (!step) return false;
+    step();
+  } while (DPR_ONLY.includes(perf.level++) && inXR);
   return true;
 }

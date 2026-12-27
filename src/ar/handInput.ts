@@ -10,6 +10,7 @@
  */
 import { classifyHand, dist, fingerBend, PinchLatch, reachEdge, type HandShape } from './gestures';
 import { onFrame, ORDER } from '../frameLoop';
+import { viewport } from '../utils/screenRect';
 import { vision, type TrackedHand } from './vision';
 
 /** Pointer id used for real-hand input, so UI can tell a pinch from a finger touch. */
@@ -118,6 +119,34 @@ export function startHandInput() {
     return { x: x / 5, y: y / 5 };
   };
 
+  /** Where the hand points right now, pulled in from the screen edges. */
+  const aim = (h: TrackedHand) => {
+    const x = (h.pts[4].x + h.pts[8].x) / 2, y = (h.pts[4].y + h.pts[8].y) / 2;
+    return { x, y, tx: reachEdge(x, viewport.width, 36), ty: reachEdge(y, viewport.height, 88) };
+  };
+  const steer = (tx: number, ty: number) => {
+    const gap = Number.isNaN(cx) ? 0 : Math.hypot(tx - cx, ty - cy);
+    const k = Math.min(1, 0.55 + gap / 60);
+    cx = Number.isNaN(cx) ? tx : cx + (tx - cx) * k;
+    cy = Number.isNaN(cy) ? ty : cy + (ty - cy) * k;
+    handCursor.x = cx;
+    handCursor.y = cy;
+  };
+  const drag = () => {
+    moved = Math.max(moved, Math.hypot(cx - downAt.x, cy - downAt.y));
+    fire('pointermove', cx, cy, downEl);
+  };
+
+  /** Between two looks of the hand model: keep the cursor and what it carries moving with the hand. */
+  const glide = (h: TrackedHand) => {
+    handState.palm = palmOf(h);
+    if (latch.pending || !handCursor.visible) return; // fingers are opening or closing: hold still
+    const { tx, ty } = aim(h);
+    if (Math.hypot(tx - cx, ty - cy) < 0.5) return;
+    steer(tx, ty);
+    if (latch.closed) drag();
+  };
+
   const loop = () => {
     const now = performance.now();
     const hands = vision.hands.filter((h) => now - h.seenAt < 500 && h.size >= 12);
@@ -125,7 +154,8 @@ export function startHandInput() {
     let h = hands.find((hand) => hand.id === active?.id);
     if (active && (!h || h.seenAt - active.seenAt >= 500)) cancel();
     h ??= hands.reduce<TrackedHand | undefined>((best, hand) => !best || hand.size > best.size ? hand : best, undefined);
-    if (!h || h === active) return;
+    if (!h) return;
+    if (h === active) return glide(h);
     const dt = active ? Math.min(0.3, Math.max(0.001, (h.seenAt - active.seenAt) / 1000)) : 0.033;
     active = h;
     wave.cooldown -= dt;
@@ -144,25 +174,17 @@ export function startHandInput() {
       }
     }
 
-    const x = (h.pts[4].x + h.pts[8].x) / 2, y = (h.pts[4].y + h.pts[8].y) / 2;
-    if (x < -20 || y < -20 || x > window.innerWidth + 20 || y > window.innerHeight + 20) {
+    const { x, y, tx, ty } = aim(h);
+    if (x < -20 || y < -20 || x > viewport.width + 20 || y > viewport.height + 20) {
       cancel();
       return;
     }
-    const tx = reachEdge(x, window.innerWidth, 36), ty = reachEdge(y, window.innerHeight, 88);
     const indexCurled = h.world ? fingerBend(h.world, 0) > 2.1 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
     const wasClosed = latch.closed;
     const pinching = latch.sample(h.pinch, indexCurled);
     // Opening fingers move the midpoint. Drop at the last held position, not the spread fingertips.
-    const gap = Number.isNaN(cx) ? 0 : Math.hypot(tx - cx, ty - cy);
-    const k = Math.min(1, 0.55 + gap / 60);
-    if (!wasClosed || (pinching && !latch.pending)) {
-      cx = Number.isNaN(cx) ? tx : cx + (tx - cx) * k;
-      cy = Number.isNaN(cy) ? ty : cy + (ty - cy) * k;
-    }
+    if (!wasClosed || (pinching && !latch.pending)) steer(tx, ty);
     handCursor.visible = true;
-    handCursor.x = cx;
-    handCursor.y = cy;
     handCursor.tips = [h.pts[4], h.pts[8]];
     handCursor.closeness = Math.max(0, Math.min(1, (0.55 - h.pinch) / 0.27));
 
@@ -176,10 +198,8 @@ export function startHandInput() {
       fire('pointerup', cx, cy, downEl);
       if (downEl && target === downEl && moved < 36 && now - downAt.t < 1000 && !downEl.hasAttribute('data-food')) fire('click', cx, cy, downEl);
       downEl = null;
-    } else if (pinching) {
-      moved = Math.max(moved, Math.hypot(cx - downAt.x, cy - downAt.y));
-      fire('pointermove', cx, cy, downEl);
-    }
+    } else if (pinching) drag();
+
     handCursor.pinching = pinching;
 
     // ---- Hand shape + motion ----

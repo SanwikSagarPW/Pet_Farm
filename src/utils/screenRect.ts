@@ -5,7 +5,17 @@
 const MAX_AGE = 250;
 const cache = new WeakMap<Element, { rect: DOMRect; at: number }>();
 let resizedAt = 0;
-if (typeof window !== 'undefined') for (const e of ['resize', 'orientationchange']) window.addEventListener(e, () => (resizedAt = performance.now()));
+/** Window size in CSS px. Reading it from the window itself can make the browser redo its layout. */
+export const viewport = { width: 1, height: 1 };
+if (typeof window !== 'undefined') {
+  const measure = () => {
+    resizedAt = performance.now();
+    viewport.width = window.innerWidth;
+    viewport.height = window.innerHeight;
+  };
+  measure();
+  for (const e of ['resize', 'orientationchange']) window.addEventListener(e, measure);
+}
 
 export function screenRect(el: Element) {
   const now = performance.now();

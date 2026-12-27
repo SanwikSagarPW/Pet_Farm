@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TurnHistory } from './motion';
 
 /**
  * Device-orientation tracking (gyroscope/compass) for marker-free AR on any phone,
@@ -24,8 +25,8 @@ export async function requestOrientationPermission(): Promise<boolean> {
 }
 
 export interface OrientationTracker {
-  /** Latest camera orientation (world: y up, camera looks down -z). */
-  quaternion: THREE.Quaternion;
+  /** Camera orientation over the last moments (world: y up, camera looks down -z). */
+  history: TurnHistory;
   hasData: () => boolean;
   stop: () => void;
 }
@@ -42,18 +43,20 @@ function screenAngle() {
 
 export function startOrientation(): OrientationTracker {
   const quaternion = new THREE.Quaternion();
-  let got = false;
+  const history = new TurnHistory();
   const onEvent = (e: DeviceOrientationEvent) => {
     if (e.alpha == null || e.beta == null || e.gamma == null) return;
-    got = true;
     const d = THREE.MathUtils.degToRad;
     euler.set(d(e.beta), d(e.alpha), -d(e.gamma), 'YXZ');
     quaternion.setFromEuler(euler).multiply(q1).multiply(q0.setFromAxisAngle(zee, -screenAngle()));
+    const now = performance.now();
+    // When the sensor measured it. Some browsers count event times from another zero point.
+    history.push(Math.abs(now - e.timeStamp) < 200 ? e.timeStamp : now, quaternion);
   };
   window.addEventListener('deviceorientation', onEvent);
   return {
-    quaternion,
-    hasData: () => got,
+    history,
+    hasData: () => !history.empty,
     stop: () => window.removeEventListener('deviceorientation', onEvent),
   };
 }

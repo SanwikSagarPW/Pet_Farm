@@ -6,13 +6,19 @@
  * Frames come from the camera <video> (camera / floor modes) or from the WebXR camera image.
  * The models run in one Web Worker (vision.worker.ts) on the GPU when possible, so the game never stutters.
  * (A worker per model was measured too: 12-19 MB more memory, and hands were not tracked any faster.)
+ *
+ * Results describe a picture that is already a little old. Each one remembers when it was taken and
+ * where the phone was pointing, so hands and people are moved to where they are in the picture on screen.
  */
 
+import * as THREE from 'three';
 import { onFrame, ORDER } from '../frameLoop';
 import { perf, quality } from '../quality';
+import { screenRect, viewport } from '../utils/screenRect';
+import { picture } from './camera';
 import { pinchRatio, type P3 } from './gestures';
-import { screenRect } from '../utils/screenRect';
-import type { Box, RawHand, VisionInit, VisionResult } from './visionCore';
+import { fitFrame, HandMotion, turnWarp, type TurnHistory } from './motion';
+import { PERSON_SIZE, type Box, type Picture, type RawHand, type VisionInit, type VisionResult } from './visionCore';
 
 // Our own copy first (works offline / behind CDN blocks, cached by the service worker), then the CDN.
 
@@ -23,7 +29,7 @@ const HAND_MODEL = `${import.meta.env.BASE_URL}models/hand_landmarker.task`;
 export interface TrackedHand {
   id: number;
   seenAt: number;
-  /** 21 landmarks in CSS pixels. */
+  /** 21 landmarks in CSS pixels. They keep moving between camera checks, so read them every frame. */
   pts: { x: number; y: number }[];
   /** Thumb–index distance divided by hand size (small = pinching). */
   pinch: number;
@@ -35,17 +41,30 @@ export interface TrackedHand {
   side: string;
 }
 
+/** When a camera picture was taken, where the phone pointed, and which part of it is searched for hands. */
+class Shot {
+  at = 0;
+  readonly turn = new THREE.Quaternion();
+  /** The phone's direction is known (motion sensors or WebXR). */
+  turned = false;
+  /** left, top, width, height in 0..1. */
+  readonly crop: Box = [0, 0, 1, 1];
+  copy(s: Shot) {
+    this.at = s.at;
+    this.turn.copy(s.turn);
+    this.turned = s.turned;
+    s.crop.forEach((v, i) => (this.crop[i] = v));
+  }
+}
+
 interface HandTrack {
   id: number;
-  wx: number;
-  wy: number;
+  motion: HandMotion;
+  shot: Shot;
   side: string;
-  f: OneEuro[];
-  raw: RawHand | null;
+  shown: TrackedHand;
 }
-// Smooth when still (no jitter), quick when moving (no lag). Units: reference pixels.
 let nextId = 0;
-const newTrack = (): HandTrack => ({ id: ++nextId, wx: 0, wy: 0, side: '', f: Array.from({ length: 42 }, () => new OneEuro(1.0, 0.012)), raw: null });
 
 /** Any device that can run WebAssembly can play with real hands; `quality.vision` sets how hard it works. */
 export const visionAllowed = () => typeof WebAssembly === 'object' && typeof createImageBitmap === 'function';
@@ -55,46 +74,30 @@ interface Plan {
   hands: boolean;
   seg: boolean;
 }
-type Backend = (image: ImageBitmap | ImageData, plan: Plan) => void;
+type Backend = (hand: Picture | null, body: Picture | null) => void;
 
+/** Look for hands a little beyond what is on screen, so they are followed as they come and go. */
+const CROP_MARGIN = 0.06;
+/** Camera pictures arrive every 33 ms, give or take: being a hair early must not cost a whole picture. */
+const EARLY = 8;
 
-// Finger bones (landmark index pairs) and the palm outline, used to paint an exact hand mask.
-const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [0, 17], [17, 18], [18, 19], [19, 20], [5, 9], [9, 13], [13, 17]];
-const PALM = [0, 1, 5, 9, 13, 17];
-
-/** One Euro filter: smooth when still, responsive when moving fast. */
-class OneEuro {
-  private x = NaN;
-  private dx = 0;
-  constructor(private minCutoff = 1.6, private beta = 0.02) {}
-  reset() {
-    this.x = NaN;
-  }
-  filter(v: number, dt: number) {
-    if (Number.isNaN(this.x)) return (this.x = v);
-    const a = (c: number) => 1 / (1 + 1 / (2 * Math.PI * c * dt));
-    const dv = (v - this.x) / dt;
-    this.dx += a(1) * (dv - this.dx);
-    this.x += a(this.minCutoff + this.beta * Math.abs(this.dx)) * (v - this.x);
-    return this.x;
-  }
-}
+const v3 = new THREE.Vector3();
+const step = { x: 0, y: 0 };
 
 class Vision {
-  /** Alpha = how much the real world (people, hands) should cover the 3D scene. Image space. */
-  readonly mask = document.createElement('canvas');
-  maskVersion = 0;
-  /** imageUv = screenUv * uvScale + uvOffset (screen uv: 0..1 from the top-left of the view). */
+  /** The latest person mask. `box` is the part of it a person covers; `shot` is the picture it belongs to. */
+  readonly person = { seen: false, data: null as Uint8Array<ArrayBuffer> | null, w: 0, h: 0, version: 0, box: [0, 0, 0, 0] as Box, shot: new Shot() };
+  /** Called when a picture is taken for the person mask, so the GPU can keep its colours for the edges. */
+  onPersonShot: (() => void) | null = null;
+  /** imageUv = screenUv * uvScale + uvOffset (screen uv: 0..1 from the top-left of the view, image = whole camera picture). */
   readonly uvScale = [1, 1];
   readonly uvOffset = [0, 0];
   hands: TrackedHand[] = [];
   running = false;
-  /** A person or hand is in view, so there is something to cut out. */
-  covering = false;
-  /** The part of the picture that has something to cut out: left, top, right, bottom in 0..1. */
-  readonly bounds: Box = [0, 0, 1, 1];
   /** Last frame cost in ms, measured inside the worker – for tuning. */
-  readonly timings = { hands: 0, seg: 0, mask: 0 };
+  readonly timings = { hands: 0, seg: 0 };
+  /** Where the picture is on screen (CSS px). */
+  view = { left: 0, top: 0, width: 1, height: 1 };
 
   private backend: Backend | null = null;
   /** True when the models run on the main thread (browsers without module workers). */
@@ -103,27 +106,27 @@ class Vision {
   private readonly cost = { hands: 0, seg: 0 };
   private readonly runs = { hands: 0, seg: 0 };
   private readonly lastRun = { hands: 0, seg: 0 };
-  private person = false;
   private segReady = false;
   /** Which processor each model runs on, e.g. 'hands:GPU seg:GPU' (for tuning). */
   delegates = '';
   private video: HTMLVideoElement | null = null;
   private xr = false;
   private stopLoop: (() => void) | null = null;
-  /** Where the picture is on screen (measured once per analysed frame). */
-  private view = { left: 0, top: 0, width: 1, height: 1 };
   private pending: Plan | null = null;
-  private lastVideoTime = -1;
-  private segImg: ImageData | null = null;
-  private segBox: Box = [0, 0, 0, 0];
-  /** The previous mask's memory, on its way back to the worker. Two buffers take turns, so masks leave no garbage. */
-  private spare: ArrayBuffer | undefined;
-  private handNorm: { x: number; y: number }[][] = [];
-  private frameWidth = 0;
-  private frameHeight = 0;
+  private seenPicture = -1;
+  private analysed = -1;
+  /** Camera picture size, scaled so its long side is 640: the unit all smoothing is tuned in. */
+  private refW = 640;
+  private refH = 480;
+  /** The picture on screen now, and the one being analysed (there is never more than one). */
+  private readonly now = new Shot();
+  private readonly flight = new Shot();
+  private turns: TurnHistory | null = null;
+  private projection: THREE.Matrix4 | null = null;
+  private readonly warp = new THREE.Matrix3();
+  private readonly spare: ArrayBuffer[] = [];
   private tracks: HandTrack[] = [];
   private lostAt = 0;
-  private lastResultAt = 0;
   private busy = false;
   private loading: Promise<void> | null = null;
   private worker: Worker | null = null;
@@ -186,17 +189,21 @@ class Vision {
       w.onerror = fail;
       w.onmessage = (e: MessageEvent) => {
         const m = e.data;
-        if (m.type === 'result') this.onResult(m as VisionResult);
+        if (m.type === 'result') {
+          for (const b of m.back as ArrayBuffer[]) this.recycle(b);
+          this.onResult(m as VisionResult);
+        }
         else if (m.type === 'error') fail(new Error(m.message));
         else {
           this.segReady = !!m.seg;
           this.delegates = m.delegates ?? '';
           if (ready) return;
           ready = true;
-          this.backend = (image, plan) => {
-            const spare = plan.seg ? this.spare : undefined;
-            if (spare) this.spare = undefined;
-            w.postMessage({ type: 'frame', image, ...plan, spare }, [image instanceof ImageData ? image.data.buffer : image, ...(spare ? [spare] : [])]);
+          this.backend = (hand, body) => {
+            const spare = body ? this.memory(PERSON_SIZE * PERSON_SIZE) : undefined;
+            const moved: Transferable[] = spare ? [spare] : [];
+            for (const p of [hand, body]) if (p) moved.push(p instanceof ImageData ? p.data.buffer : p);
+            w.postMessage({ type: 'frame', hand, body, spare }, moved);
           };
           resolve();
           // Hands first, so play can start sooner; the person mask loads while they already work.
@@ -216,18 +223,31 @@ class Vision {
     this.mainThread = true;
     this.segReady = core.hasSeg();
     this.delegates = core.delegates();
-    this.backend = async (image, plan) => {
+    this.backend = async (hand, body) => {
       // Let the frame that asked for this finish drawing first.
       await new Promise((r) => setTimeout(r));
       try {
-        this.onResult(core.process(image, plan.hands, plan.seg));
+        this.onResult(core.process(hand, body, body ? this.memory(PERSON_SIZE * PERSON_SIZE) : undefined));
       } catch (error) {
         console.warn('Vision frame failed', error);
         this.busy = false;
       } finally {
-        if ('close' in image) image.close();
+        for (const p of [hand, body]) {
+          if (p && 'close' in p) p.close();
+          else if (p) this.recycle(p.data.buffer);
+        }
       }
     };
+  }
+
+  /** Memory for pictures and masks is used again and again, so nothing piles up for the garbage collector. */
+  memory(bytes: number) {
+    const i = this.spare.findIndex((b) => b.byteLength === bytes);
+    return i < 0 ? new ArrayBuffer(bytes) : this.spare.splice(i, 1)[0];
+  }
+
+  private recycle(b: ArrayBuffer) {
+    if (b.byteLength && this.spare.push(b) > 6) this.spare.shift();
   }
 
   /**
@@ -241,9 +261,9 @@ class Vision {
     const slow = perf.visionSlowdown * (this.mainThread ? 2 : 1);
     const following = now - this.lostAt < 1200;
     const handGap = Math.max((following ? v.handMs : v.idleMs) * slow, this.cost.hands * 1.4);
-    const segGap = Math.max((this.person ? v.personMs : 500) * slow, this.cost.seg * 1.4);
+    const segGap = Math.max((this.person.seen ? v.personMs : 500) * slow, this.cost.seg * 1.4);
     // How overdue each model is (1 = due now).
-    const h = (now - this.lastRun.hands) / handGap, s = this.segReady ? (now - this.lastRun.seg) / segGap : 0;
+    const h = (now - this.lastRun.hands + EARLY) / handGap, s = this.segReady ? (now - this.lastRun.seg + EARLY) / segGap : 0;
     if (h < 1 && s < 1) return null;
     if (h >= 1 && s >= 1 && v.together) return { hands: true, seg: true };
     return h >= s ? { hands: true, seg: false } : { hands: false, seg: true };
@@ -251,12 +271,23 @@ class Vision {
 
   private start(plan: Plan, now: number) {
     this.busy = true;
+    this.flight.copy(this.now);
     if (plan.hands) this.lastRun.hands = now;
-    if (plan.seg) this.lastRun.seg = now;
+    if (plan.seg) {
+      this.lastRun.seg = now;
+      this.onPersonShot?.();
+    }
   }
+
   /** The camera <video> in camera / floor modes (used to sharpen the mask edges), else null. */
   get guide() {
     return this.video;
+  }
+
+  /** Floor AR: the motion sensors' history and the 3D camera's lens, to follow turns of the phone. */
+  setTurns(turns: TurnHistory | null, projection: THREE.Matrix4 | null) {
+    this.turns = turns;
+    this.projection = projection;
   }
 
   /** Camera / floor modes: read frames from the camera video. */
@@ -267,30 +298,53 @@ class Vision {
     this.xr = false;
     this.running = true;
     this.stopLoop = onFrame(ORDER.vision, (now) => {
-      if (video.readyState < 2 || video.currentTime === this.lastVideoTime) return;
+      if (video.readyState < 2 || !video.videoWidth) return;
+      if (picture.count !== this.seenPicture) {
+        this.seenPicture = picture.count;
+        this.now.at = picture.at;
+        this.now.turned = !!this.turns && !this.turns.empty;
+        if (this.now.turned) this.turns!.sample(picture.at, this.now.turn);
+        this.updateVideoMapping(video);
+        this.follow();
+      }
+      // The models may still have been busy when this picture came: it is worth a look until the next one.
+      if (picture.count === this.analysed) return;
       const plan = this.plan(now);
       if (!plan) return;
-      this.lastVideoTime = video.currentTime;
-      this.updateVideoMapping(video);
+      this.analysed = picture.count;
       this.start(plan, now);
       void this.grab(video, plan);
     });
   }
 
   private resizeOk = true;
-  /** Copies a scaled-down camera frame: far less to move than full HD, still big enough to see fingers. */
+  /**
+   * Copies the camera picture, scaled down on the GPU. Hands: only the visible part, so every pixel
+   * counts. People: the whole picture (the model is less sure of a cropped one), in exactly the size
+   * the model works in.
+   */
   private async grab(video: HTMLVideoElement, plan: Plan) {
+    const W = video.videoWidth, H = video.videoHeight;
+    const [x, y, w, h] = this.flight.crop;
+    let images: (ImageBitmap | null)[] = [];
     try {
-      const s = Math.min(1, quality.vision.frameSize / Math.max(video.videoWidth, video.videoHeight));
-      const small: ImageBitmapOptions = { resizeWidth: Math.round(video.videoWidth * s), resizeHeight: Math.round(video.videoHeight * s), resizeQuality: 'low' };
-      let bmp: ImageBitmap | null = null;
-      if (this.resizeOk) bmp = await createImageBitmap(video, small).catch(() => ((this.resizeOk = false), null));
-      bmp ??= await createImageBitmap(video);
-      if (this.running && this.backend) return this.backend(bmp, plan);
-      bmp.close();
+      if (this.resizeOk) {
+        const [hw, hh] = fitFrame(w * W, h * H, quality.vision.frameSize);
+        images = await Promise.all([
+          plan.hands ? createImageBitmap(video, x * W, y * H, w * W, h * H, { resizeWidth: hw, resizeHeight: hh, resizeQuality: 'low' }) : null,
+          plan.seg ? createImageBitmap(video, { resizeWidth: PERSON_SIZE, resizeHeight: PERSON_SIZE, resizeQuality: 'medium' }) : null,
+        ]).catch(() => ((this.resizeOk = false), []));
+      }
+      if (!images.length) {
+        // Older browsers can't scale while copying: hand over the whole picture.
+        [0, 0, 1, 1].forEach((v, i) => (this.flight.crop[i] = v));
+        images = await Promise.all([plan.hands, plan.seg].map((on) => (on ? createImageBitmap(video) : null)));
+      }
+      if (this.running && this.backend && this.video === video) return this.backend(images[0], images[1]);
     } catch {
       /* the camera is changing or closing: just try the next frame */
     }
+    images.forEach((b) => b?.close());
     this.busy = false;
   }
 
@@ -302,67 +356,104 @@ class Vision {
     this.running = true;
     this.uvScale[0] = this.uvScale[1] = 1;
     this.uvOffset[0] = this.uvOffset[1] = 0;
+    [0, 0, 1, 1].forEach((v, i) => (this.now.crop[i] = v));
   }
 
-  /** Width of the frames the XR rig should read back. */
-  get frameSize() {
-    return quality.vision.frameSize;
+  /** WebXR: called at the start of every AR frame with the phone's direction and lens. */
+  frameXR(turn: THREE.Quaternion, projection: THREE.Matrix4) {
+    if (!this.running || !this.xr) return;
+    this.now.at = performance.now();
+    this.now.turn.copy(turn);
+    this.now.turned = true;
+    this.projection = projection;
+    this.view = { left: 0, top: 0, width: viewport.width, height: viewport.height };
+    this.follow();
   }
 
-  /** True when the XR rig should read back a new camera frame (paced to the device, never queued up). */
+  /** What the XR rig should read back from this camera frame (paced to the device, never queued up), or null. */
   wantsFrame() {
     this.pending = this.running && this.xr ? this.plan(performance.now()) : null;
-    return this.pending !== null;
+    return this.pending;
   }
 
-  /** Call when the read-back starts. Hand the picture (or null if it failed) to the returned function when it arrives. */
-  beginFrame() {
-    const plan = this.pending!;
+  /** Call when the read-back starts. Hand the pictures (null = not wanted or failed) to the returned function when they arrive. */
+  beginFrame(cameraW: number, cameraH: number) {
+    this.setReference(cameraW, cameraH);
+    this.start(this.pending!, performance.now());
     this.pending = null;
-    this.view = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-    this.start(plan, performance.now());
-    return (img: ImageData | null) => {
-      if (img && this.running && this.xr && this.backend) this.backend(img, plan);
+    return (hand: ImageData | null, body: ImageData | null) => {
+      if ((hand || body) && this.running && this.xr && this.backend) this.backend(hand, body);
       else this.busy = false;
     };
   }
+
   stop() {
     this.running = false;
     this.unloadIn(180_000);
     this.stopLoop?.();
     this.stopLoop = null;
-    this.person = this.covering = false;
+    this.person.seen = false;
     this.video = null;
     this.busy = false;
     this.hands = [];
-    this.handNorm = [];
-    this.segImg = null;
     this.tracks = [];
-    this.lastVideoTime = -1;
-    this.mask.getContext('2d')?.clearRect(0, 0, this.mask.width, this.mask.height);
-    this.maskVersion++;
+    this.seenPicture = this.analysed = -1;
   }
 
   // -------------------------------------------------------------------------------------
+
+  private setReference(w: number, h: number) {
+    this.refW = (640 * w) / Math.max(w, h);
+    this.refH = (640 * h) / Math.max(w, h);
+  }
 
   /** The video is shown with object-fit: cover, so work out which part of it is on screen. */
   private updateVideoMapping(video: HTMLVideoElement) {
     const r = (this.view = screenRect(video));
     const s = Math.max(r.width / video.videoWidth, r.height / video.videoHeight);
-    const dw = video.videoWidth * s, dh = video.videoHeight * s;
-    const ox = (r.width - dw) / 2, oy = (r.height - dh) / 2;
-    this.uvScale[0] = r.width / dw;
-    this.uvScale[1] = r.height / dh;
-    this.uvOffset[0] = -ox / dw;
-    this.uvOffset[1] = -oy / dh;
+    const size = [r.width / (video.videoWidth * s), r.height / (video.videoHeight * s)];
+    for (const i of [0, 1]) {
+      this.uvScale[i] = size[i];
+      this.uvOffset[i] = (1 - size[i]) / 2;
+      this.now.crop[i] = Math.max(0, this.uvOffset[i] - CROP_MARGIN);
+      this.now.crop[i + 2] = 1 - 2 * this.now.crop[i];
+    }
+    this.setReference(video.videoWidth, video.videoHeight);
   }
 
-  /** Image-normalised point → CSS pixels on screen. */
-  private toScreen(nx: number, ny: number) {
-    const W = this.view;
-    const sx = (nx - this.uvOffset[0]) / this.uvScale[0];
-    const sy = (ny - this.uvOffset[1]) / this.uvScale[1];
-    return { x: W.left + sx * W.width, y: W.top + sy * W.height };
+  /** Moves a point (0..1 of the view) from one picture to another: how the turning phone shifted the world. */
+  private carry(p: THREE.Vector3, m: THREE.Matrix3 | null) {
+    if (!m) return p;
+    p.setZ(1).applyMatrix3(m);
+    return p.set(p.x / p.z, p.y / p.z, 1);
+  }
+
+  /** How the view shifted between two pictures, or null when the phone's direction isn't known. */
+  shift(from: Shot, to: Shot, out: THREE.Matrix3) {
+    return from.turned && to.turned && this.projection ? turnWarp(out, this.projection, from.turn, to.turn) : null;
+  }
+
+  /** Where a point of the view on screen now was in the person mask's picture (null = same place). */
+  personShift(out: THREE.Matrix3) {
+    return this.shift(this.now, this.person.shot, out);
+  }
+
+  /** Moves every hand to where it is in the picture on screen right now. */
+  private follow() {
+    const { view: V, uvScale: S, uvOffset: O } = this;
+    for (const tr of this.tracks) {
+      const { motion: m, shown } = tr;
+      m.lead((this.now.at - tr.shot.at) / 1000, step);
+      const warp = this.shift(tr.shot, this.now, this.warp);
+      for (let i = 0; i < 21; i++) {
+        v3.x = ((m.cx + m.shape[i * 2] + step.x) / this.refW - O[0]) / S[0];
+        v3.y = ((m.cy + m.shape[i * 2 + 1] + step.y) / this.refH - O[1]) / S[1];
+        this.carry(v3, warp);
+        shown.pts[i].x = V.left + v3.x * V.width;
+        shown.pts[i].y = V.top + v3.y * V.height;
+      }
+      shown.size = Math.hypot(shown.pts[0].x - shown.pts[9].x, shown.pts[0].y - shown.pts[9].y);
+    }
   }
 
   private learnCost(model: 'hands' | 'seg', ms: number) {
@@ -380,160 +471,78 @@ class Vision {
       console.warn('Vision frame failed', r.error);
       return;
     }
-    if (r.w !== this.frameWidth || r.h !== this.frameHeight) {
-      this.frameWidth = r.w;
-      this.frameHeight = r.h;
-      this.tracks = [];
-      this.hands = [];
-      this.handNorm = [];
-      this.segImg = null;
-      this.person = false;
-    }
-    const now = performance.now();
     if (r.hands) {
       this.learnCost('hands', r.timings.hands);
-      const dt = Math.min(0.2, Math.max(1 / 120, (now - (this.lastResultAt || now - 33)) / 1000));
-      this.lastResultAt = now;
-      this.updateHands(r.hands, r.w, r.h, dt, now);
+      this.updateHands(r.hands, performance.now());
     }
     if (r.mask) {
       this.learnCost('seg', r.timings.seg);
-      this.person = r.person;
-      this.spare = this.segImg?.data.buffer as ArrayBuffer | undefined;
-      this.segImg = new ImageData(r.mask, r.mw, r.mh); // wraps the worker's pixels, nothing is copied
-      this.segBox = r.box;
+      const p = this.person;
+      if (p.data) this.recycle(p.data.buffer);
+      p.data = r.mask;
+      p.seen = r.person;
+      p.w = r.mw;
+      p.h = r.mh;
+      p.box = r.box;
+      p.shot.copy(this.flight);
+      p.version++;
     }
-    const before = this.covering;
-    this.covering = this.person || this.handNorm.length > 0;
-    if (!this.covering && !before) return; // still nobody there: nothing to redraw
-    const m0 = performance.now();
-    this.composeMask();
-    this.timings.mask = performance.now() - m0;
   }
-  private updateHands(raw: RawHand[], w: number, h: number, dt: number, now: number) {
+
+  private updateHands(raw: RawHand[], now: number) {
     // The category score describes left vs right, not detection confidence.
     raw = raw.filter((r) => r.p.length === 63 && r.p.every(Number.isFinite));
     if (!raw.length) {
       // Keep the last hands for a moment so one missed frame doesn't drop a held food.
-      if (now - this.lostAt > 220) {
-        this.hands = [];
-        this.handNorm = [];
-        this.tracks = [];
-      }
+      if (now - this.lostAt > 220) this.hands = this.tracks = [];
       return;
     }
     this.lostAt = now;
-    // Filter in "reference pixels" (frame scaled to 640 px), so smoothing feels the same on every device tier.
-    const ref = 640 / Math.max(w, h);
-    const sx = w * ref, sy = h * ref;
+    const { refW: sx, refH: sy, uvScale: S, uvOffset: O } = this;
+    const [cx, cy, cw, ch] = this.flight.crop;
+    // Where each known hand should be in this picture, after the phone turned and the hand moved on.
+    const free = this.tracks.map((tr) => {
+      const m = tr.motion;
+      const warp = this.shift(tr.shot, this.flight, this.warp);
+      if (warp) {
+        this.carry(v3.set((m.cx / sx - O[0]) / S[0], (m.cy / sy - O[1]) / S[1], 1), warp);
+        m.carry((v3.x * S[0] + O[0]) * sx, (v3.y * S[1] + O[1]) * sy);
+      }
+      m.lead((this.flight.at - tr.shot.at) / 1000, step);
+      return { tr, x: m.cx + step.x, y: m.cy + step.y };
+    });
     // Keep each hand on its own track (and filters) even when the model lists them in a different order.
-    const free = this.tracks.slice();
     const next: HandTrack[] = [];
     for (const r of raw) {
-      const wx = r.p[0] * sx, wy = r.p[1] * sy;
-      let best = -1, bestD = 140; // max wrist jump between frames, in reference px
-      free.forEach((tr, k) => {
-        const d = Math.hypot(tr.wx - wx, tr.wy - wy) + (r.score > 0.75 && tr.side && r.side && tr.side !== r.side ? 60 : 0);
+      for (let i = 0; i < 63; i += 3) {
+        r.p[i] = cx + r.p[i] * cw;
+        r.p[i + 1] = cy + r.p[i + 1] * ch;
+      }
+      const px = ((r.p[0] + r.p[15] + r.p[27] + r.p[39] + r.p[51]) / 5) * sx, py = ((r.p[1] + r.p[16] + r.p[28] + r.p[40] + r.p[52]) / 5) * sy;
+      let best = -1, bestD = 140; // furthest a palm can jump between frames, in reference px
+      free.forEach(({ tr, x, y }, k) => {
+        const d = Math.hypot(x - px, y - py) + (r.score > 0.75 && tr.side && r.side && tr.side !== r.side ? 60 : 0);
         if (d < bestD) {
           bestD = d;
           best = k;
         }
       });
-      const tr = best >= 0 ? free.splice(best, 1)[0] : newTrack();
-      tr.wx = wx;
-      tr.wy = wy;
+      const known = best >= 0 ? free.splice(best, 1)[0].tr : null;
+      const dt = known ? Math.min(0.3, Math.max(1 / 120, (this.flight.at - known.shot.at) / 1000)) : 1 / 30;
+      const tr: HandTrack = known ?? { id: ++nextId, motion: new HandMotion(), shot: new Shot(), side: '', shown: null! };
+      tr.motion.update(r.p, sx, sy, dt);
+      tr.shot.copy(this.flight);
       if (r.score > 0.75) tr.side = r.side;
-      tr.raw = r;
+      const world = r.w.length === 63 && r.w.every(Number.isFinite) ? Array.from({ length: 21 }, (_, i) => ({ x: r.w[i * 3], y: r.w[i * 3 + 1], z: r.w[i * 3 + 2] })) : null;
+      // Pinch from the 3D hand (doesn't change when the hand tilts); 2D as a fallback.
+      const s = tr.motion.shape;
+      const d2 = (a: number, b: number) => Math.hypot(s[a * 2] - s[b * 2], s[a * 2 + 1] - s[b * 2 + 1]);
+      tr.shown = { id: tr.id, seenAt: now, pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0 })), pinch: world ? pinchRatio(world) : d2(4, 8) / Math.max(1e-3, d2(0, 9)), size: 0, world, side: tr.side };
       next.push(tr);
     }
     this.tracks = next;
-
-    const hands: TrackedHand[] = [];
-    const norm: { x: number; y: number }[][] = [];
-    for (const tr of next) {
-      const r = tr.raw!;
-      const sm: { x: number; y: number }[] = [];
-      for (let i = 0; i < 21; i++) {
-        const x = tr.f[i * 2].filter(r.p[i * 3] * sx, dt) / sx;
-        const y = tr.f[i * 2 + 1].filter(r.p[i * 3 + 1] * sy, dt) / sy;
-        sm.push({ x, y });
-      }
-      norm.push(sm);
-      const pts = sm.map((p) => this.toScreen(p.x, p.y));
-      const world = r.w.length === 63 && r.w.every(Number.isFinite) ? Array.from({ length: 21 }, (_, i) => ({ x: r.w[i * 3], y: r.w[i * 3 + 1], z: r.w[i * 3 + 2] })) : null;
-      // Pinch from the 3D hand (doesn't change when the hand tilts); 2D as a fallback.
-      const d2 = (a: number, b: number) => Math.hypot((sm[a].x - sm[b].x) * w, (sm[a].y - sm[b].y) * h);
-      const pinchNow = world ? pinchRatio(world) : d2(4, 8) / Math.max(1e-3, d2(0, 9));
-      hands.push({ id: tr.id, seenAt: now, pts, pinch: pinchNow, size: Math.hypot(pts[0].x - pts[9].x, pts[0].y - pts[9].y), world, side: tr.side });
-    }
-    this.hands = hands;
-    this.handNorm = norm;
-  }
-  /** Mask = smoothed person mask + exact hand shapes drawn from the landmarks. */
-  private composeMask() {
-    const img = this.segImg;
-    // Keep pixels square on hand-only devices too, even for portrait camera feeds.
-    const mw = img?.width ?? this.frameWidth, mh = img?.height ?? this.frameHeight;
-    if (this.mask.width !== mw || this.mask.height !== mh) {
-      this.mask.width = mw;
-      this.mask.height = mh;
-    }
-    const ctx = this.mask.getContext('2d')!;
-    const b = this.bounds;
-    b[0] = b[1] = 1;
-    b[2] = b[3] = 0;
-    const cover = (x0: number, y0: number, x1: number, y1: number) => {
-      b[0] = Math.min(b[0], x0);
-      b[1] = Math.min(b[1], y0);
-      b[2] = Math.max(b[2], x1);
-      b[3] = Math.max(b[3], y1);
-    };
-    if (img && this.person) {
-      ctx.putImageData(img, 0, 0);
-      cover(...this.segBox);
-    } else ctx.clearRect(0, 0, mw, mh);
-    ctx.fillStyle = ctx.strokeStyle = '#fff';
-    ctx.lineCap = ctx.lineJoin = 'round';
-    for (const lm of this.handNorm) {
-      const P = lm.map((p) => [p.x * mw, p.y * mh] as const);
-      const length = (i: number, j: number) => Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]);
-      const finger = Math.max(1, length(5, 17) * 0.28, length(0, 9) * 0.16);
-      const pad = finger * 0.7; // half of the widest stroke below
-      for (const [x, y] of P) cover((x - pad) / mw, (y - pad) / mh, (x + pad) / mw, (y + pad) / mh);
-      // Soft outer edge first, then the solid hand.
-      for (const [scale, a] of [[1.35, 0.45], [1, 1]] as const) {
-        ctx.globalAlpha = a;
-        for (const tips of [false, true]) {
-          ctx.lineWidth = finger * scale * (tips ? 0.78 : 1);
-          ctx.beginPath();
-          for (const [i, j] of BONES) {
-            if ((j % 4 === 0) !== tips) continue;
-            ctx.moveTo(P[i][0], P[i][1]);
-            ctx.lineTo(P[j][0], P[j][1]);
-          }
-          ctx.stroke();
-        }
-        ctx.lineWidth = finger * scale;
-        ctx.beginPath();
-        PALM.forEach((i, k) => (k ? ctx.lineTo(P[i][0], P[i][1]) : ctx.moveTo(P[i][0], P[i][1])));
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
-      // Don't paint a guessed straight arm across the scene when segmentation sees the real one.
-      if (img && this.person) continue;
-      const dx = P[0][0] - P[9][0], dy = P[0][1] - P[9][1];
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = finger * 2.4;
-      ctx.beginPath();
-      ctx.moveTo(P[0][0], P[0][1]);
-      ctx.lineTo(P[0][0] + dx * 3, P[0][1] + dy * 3);
-      ctx.stroke();
-      const arm = finger * 1.25, ex = P[0][0] + dx * 3, ey = P[0][1] + dy * 3;
-      cover((Math.min(P[0][0], ex) - arm) / mw, (Math.min(P[0][1], ey) - arm) / mh, (Math.max(P[0][0], ex) + arm) / mw, (Math.max(P[0][1], ey) + arm) / mh);
-    }
-    ctx.globalAlpha = 1;
-    this.maskVersion++;
+    this.follow();
+    this.hands = next.map((tr) => tr.shown);
   }
 }
 export const vision = new Vision();

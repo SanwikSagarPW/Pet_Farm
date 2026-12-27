@@ -24,24 +24,25 @@ export interface RawHand {
 }
 
 export type Box = [number, number, number, number];
+export type Picture = ImageBitmap | ImageData;
+
+/** The person model's own picture size. Anything bigger only makes the mask slower to copy, not sharper. */
+export const PERSON_SIZE = 256;
 
 export interface VisionResult {
   error?: string;
-  w: number;
-  h: number;
   /** null = hands were not checked on this frame. */
   hands: RawHand[] | null;
-  /** White RGBA picture whose alpha is the person (soft edges, refined later), or null if not updated. */
-  mask: Uint8ClampedArray<ArrayBuffer> | null;
-  /** The part of the picture the person covers: left, top, right, bottom in 0..1. */
-  box: Box;
+  /** How much each pixel is a person, 0-255 (soft edges, refined on the GPU), or null if not updated. */
+  mask: Uint8Array<ArrayBuffer> | null;
   mw: number;
   mh: number;
+  /** The part of the picture the person covers: left, top, right, bottom in 0..1. */
+  box: Box;
   /** Someone is in the picture. */
   person: boolean;
   timings: { hands: number; seg: number };
 }
-
 export function createVisionCore() {
   let seg: ImageSegmenter | null = null;
   let hl: HandLandmarker | null = null;
@@ -78,7 +79,7 @@ export function createVisionCore() {
     throw lastErr ?? new Error('Vision runtime unavailable');
   }
 
-  function segment(image: ImageBitmap | ImageData, spare?: ArrayBuffer): Uint8ClampedArray<ArrayBuffer> | null {
+  function segment(image: Picture, spare?: ArrayBuffer): Uint8Array<ArrayBuffer> | null {
     const res = seg!.segmentForVideo(image, nextTs());
     const conf = res.confidenceMasks?.[0];
     if (!conf) return null;
@@ -89,70 +90,65 @@ export function createVisionCore() {
       mw = conf.width;
       mh = conf.height;
     }
-    const out = spare?.byteLength === c.length * 4 ? new Uint32Array(spare) : new Uint32Array(c.length);
+    const out = spare?.byteLength === c.length ? new Uint8Array(spare) : new Uint8Array(c.length);
     // Smoothing by elapsed time, so it feels the same however often this device updates the mask.
     const now = performance.now();
     const calm = 1 - Math.exp(-Math.min(1000, now - lastSeg) / 70);
     lastSeg = now;
     let covered = 0;
     let left = mw, right = -1, top = mh, bottom = -1;
-    for (let i = 0, x = 0, y = 0; i < c.length; i++, x++) {
-      if (x === mw) {
-        x = 0;
-        y++;
+    for (let y = 0, i = 0; y < mh; y++) {
+      let first = -1, final = -1;
+      for (let x = 0; x < mw; x++, i++) {
+        const p = c[i];
+        // Temporal smoothing that follows big changes at once (no ghost trails when people move)
+        // but calms the small frame-to-frame flicker along the edges.
+        const step = p - smooth[i], d = step < 0 ? -step : step;
+        const k = d > 0.35 ? 1 : calm + d * 1.6;
+        const v = (smooth[i] += k < 1 ? step * k : step);
+        // Keep a soft ramp: the render pass snaps it to the real edges in the camera picture.
+        const a = (v - 0.2) * 425;
+        if (a < 1) {
+          out[i] = 0;
+          continue;
+        }
+        out[i] = a > 255 ? 255 : a;
+        if (a > 127) covered++;
+        if (first < 0) first = x;
+        final = x;
       }
-      const p = c[i];
-      // Temporal smoothing that follows big changes at once (no ghost trails when people move)
-      // but calms the small frame-to-frame flicker along the edges.
-      const d = Math.abs(p - smooth[i]);
-      const k = d > 0.35 ? 1 : Math.min(1, calm + d * 1.6);
-      const v = (smooth[i] += (p - smooth[i]) * k);
-      // Keep a soft ramp: the render pass snaps it to the real edges in the camera picture.
-      const a = Math.min(1, Math.max(0, (v - 0.2) / 0.6));
-      out[i] = ((a * 255) << 24) | 0xffffff;
-      if (a > 0.5) covered++;
-      if (a > 0) {
-        if (x < left) left = x;
-        if (x > right) right = x;
-        if (y < top) top = y;
-        bottom = y;
-      }
+      if (first < 0) continue;
+      if (first < left) left = first;
+      if (final > right) right = final;
+      if (y < top) top = y;
+      bottom = y;
     }
     box = [left / mw, top / mh, (right + 1) / mw, (bottom + 1) / mh];
-    person = covered > c.length * 0.004;
+    // Once someone is there, they have to be clearly gone before the cut-out disappears.
+    person = covered > c.length * (person ? 0.002 : 0.004);
     conf.close();
-    return new Uint8ClampedArray(out.buffer);
+    return out;
   }
 
-  /** Runs the chosen models on one frame. `spare` is an old mask's memory to write the new one into. */
-  function process(image: ImageBitmap | ImageData, withHands: boolean, withSeg: boolean, spare?: ArrayBuffer): VisionResult {
-    const w = image.width, h = image.height;
+  /** Each model gets its own picture (null = skip it). `spare` is an old mask's memory to write the new one into. */
+  function process(hand: Picture | null, body: Picture | null, spare?: ArrayBuffer): VisionResult {
     const h0 = performance.now();
     let hands: RawHand[] | null = null;
-    if (hl && withHands) {
-      const found: RawHand[] = [];
-      const r = hl.detectForVideo(image, nextTs());
-      r.landmarks.slice(0, 2).forEach((lm, i) => {
+    if (hl && hand) {
+      const r = hl.detectForVideo(hand, nextTs());
+      hands = r.landmarks.slice(0, 2).map((lm, i) => {
         const cat = r.handedness?.[i]?.[0];
-        found.push({
+        return {
           p: lm.flatMap((q) => [q.x, q.y, q.z]),
           w: (r.worldLandmarks?.[i] ?? []).flatMap((q) => [q.x, q.y, q.z]),
           score: cat?.score ?? 1,
           side: cat?.categoryName ?? '',
-        });
+        };
       });
-      hands = found;
     }
-    const tHands = performance.now() - h0;
-    let tSeg = 0;
-    let mask: Uint8ClampedArray<ArrayBuffer> | null = null;
-    if (withSeg && seg) {
-      const s0 = performance.now();
-      mask = segment(image, spare);
-      tSeg = performance.now() - s0;
-    }
-    return { w, h, hands, mask, box, mw, mh, person, timings: { hands: tHands, seg: tSeg } };
+    const s0 = performance.now();
+    const mask = seg && body ? segment(body, spare) : null;
+    return { hands, mask, box, mw, mh, person, timings: { hands: s0 - h0, seg: performance.now() - s0 } };
   }
-
   return { init, process, hasSeg: () => !!seg, delegates: () => delegates };
 }
