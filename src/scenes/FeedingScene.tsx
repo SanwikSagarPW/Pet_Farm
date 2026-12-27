@@ -87,7 +87,7 @@ export function FeedingScene() {
   const busy = useRef(false);
   // Always the same function, so the 18 basket cards aren't redrawn with every hint.
   const pickFood = useCallback((id: string) => {
-    if (!useAR.getState().carry) useGame.getState().selectFood(id);
+    if (!useAR.getState().carry) dragBus.give(id);
   }, []);
   const [canvasKey, onCanvasCreated] = useContextRecovery(
     useCallback(({ gl: renderer }: RootState) => {
@@ -232,11 +232,9 @@ export function FeedingScene() {
   else if (ar.mode === 'webxr' && !ar.placed) hint = ar.surfaceFound ? 'Found it! Tap “Put pet here”.' : 'Move your phone slowly to find the floor.';
   else if (ar.mode === 'surface' && !ar.placed) hint = ar.surfaceFound ? 'Found a spot! Tap “Put pet here”.' : 'Point your phone down at the floor or a table.';
   else if (playing) {
-    if (ar.carry === 'ready') hint = 'Let go now!';
-    else if (dragging) hint = 'Move to the bowl';
+    if (dragging) hint = 'Let go!';
     else if (ar.carry === 'flying') hint = `Here you go, ${animal.name}!`;
-    else if (handsOn) hint = 'Pinch a food or tap it';
-    else hint = food ? 'Tap the bowl or drag' : 'Tap a food';
+    else hint = handsOn ? 'Pinch a food!' : 'Tap a food!';
   }
 
   return (

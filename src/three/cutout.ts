@@ -164,6 +164,7 @@ export class Cutout {
   readonly hands: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
 
   constructor() {
+    this.group.renderOrder = 10000; // after every layer of the 3D scene
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);

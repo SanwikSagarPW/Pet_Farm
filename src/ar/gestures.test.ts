@@ -45,8 +45,8 @@ describe('mobile hand controls', () => {
     const latch = new PinchLatch();
     const sample = (gap: number) => latch.sample(gap, false);
     expect([latch.sample(0.1, true), latch.sample(0.1, true)]).toEqual([false, false]);
-    expect([0.1, 0.4, 0.2, 0.18].map(sample)).toEqual([false, false, false, true]);
-    expect([0.6, 0.32, 0.48, 0.55].map(sample)).toEqual([true, true, true, false]);
+    expect([0.1, 0.5, 0.2, 0.18].map(sample)).toEqual([false, false, false, true]);
+    expect([0.6, 0.45, 0.55, 0.6].map(sample)).toEqual([true, true, true, false]);
   });
 
   it('keeps the middle aligned and reaches the basket before fingertips leave the frame', () => {

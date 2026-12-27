@@ -19,6 +19,7 @@ import { occlusionHole } from './Occluder';
 import { dotTrail, risingHearts, sleepyZs } from './particles';
 import { makeBowl, questionTexture, sprite } from './sprites';
 import { blobShadow, disposeObject, geo, toon } from './toon';
+import { drawAbove, frontLayer } from './layers';
 import { screenRect } from '../utils/screenRect';
 
 /**
@@ -78,6 +79,8 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   useEffect(() => () => [hearts, zees, hint].forEach((p) => disposeObject(p.mesh)), [hearts, zees, hint]);
   const question = useMemo(() => sprite(questionTexture(), 0.3), []);
   const fx = useMemo(() => createEffects(), []);
+  const front = useMemo(() => frontLayer(), []);
+  useEffect(() => drawAbove(bowl, 2), [bowl]);
   useEffect(() => () => fx.dispose(), [fx]);
 
   // Mutable per-frame state lives in refs to avoid React re-renders every frame.
@@ -119,6 +122,7 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       await Promise.all([gl.compileAsync(m.root, camera, scene), root.current && gl.compileAsync(root.current, camera, scene)]);
       if (!alive) return m.dispose();
       model = m;
+      drawAbove(m.root, 1);
       petHolder.current.add(m.root);
       m.onEvent((e) => {
         if (e === 'meow' || e === 'bark' || e === 'flap') audio.petSound(animal.sound);
@@ -165,6 +169,7 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
         if (!f || !alive || foodCache.current.has(f.id)) continue;
         const o = await createFoodModel(f);
         if (!alive || foodCache.current.has(f.id)) return disposeObject(o);
+        drawAbove(o, 2);
         foodCache.current.set(f.id, o);
         await gl.compileAsync(o, camera, scene);
       }
@@ -192,6 +197,7 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       if (food)
         createFoodModel(food).then((o) => {
           foodCache.current.set(id, o);
+          drawAbove(o, 2);
           if (st.current.food.id === id) holder.add(o);
         });
     }
@@ -308,13 +314,16 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
 
     const onMove = (e: PointerEvent) => {
       if (f.mode !== 'drag' || e.pointerId !== f.pointerId) return;
+      carried.far = Math.max(carried.far, Math.hypot(e.clientX - carried.x, e.clientY - carried.y));
       moveFood(e.clientX, e.clientY);
     };
     const onUp = (e: PointerEvent) => {
       if (f.mode !== 'drag' || e.pointerId !== f.pointerId) return;
       if (e.type !== 'pointercancel' && canFeed()) {
         moveFood(e.clientX, e.clientY);
-        if (aim(f.x, f.y)) return flyToBowl();
+        // Little hands: letting go anywhere feeds. Only carrying it back to the basket puts it away.
+        const basket = document.querySelector('[data-basket]')?.getBoundingClientRect();
+        if (aim(f.x, f.y) || !basket || carried.far < 60 || e.clientY < basket.top) return flyToBowl();
       }
       useAR.getState().set({ carry: null });
       f.mode = 'return';
@@ -322,7 +331,10 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       f.t = 0;
       audio.play('drop');
     };
+    /** How far the food has been carried since it was picked up (screen px). */
+    const carried = { x: 0, y: 0, far: 0 };
     const beginDrag = (pointerId: number, x: number, y: number) => {
+      Object.assign(carried, { x, y, far: 0 });
       f.mode = 'drag';
       f.pointerId = pointerId;
       f.scale = 1;
@@ -340,12 +352,12 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
         // When the stage is small (AR), food and bowl can be close on screen: pick the nearer one.
         const dFood = screenDistanceTo(f.pos, e.clientX, e.clientY);
         const dBowl = screenDistanceTo(BOWL, e.clientX, e.clientY);
-        if (ray.intersectObject(foodHolder.current, true).length > 0 || (dFood < 70 && dFood <= dBowl)) return beginDrag(e.pointerId, e.clientX, e.clientY);
+        if (ray.intersectObject(foodHolder.current, true).length > 0 || (dFood < 110 && dFood <= dBowl)) return beginDrag(e.pointerId, e.clientX, e.clientY);
         // Tapping the bowl also feeds – easier for small hands.
         if (e.pointerId !== HAND_POINTER_ID) {
           if (ray.intersectObject(bowl, true).length > 0) return flyToBowl();
           const onPet = ray.intersectObject(petHolder.current, true).length > 0;
-          if (!onPet && dBowl < 60) return flyToBowl();
+          if (!onPet && dBowl < 100) return flyToBowl();
         }
       }
       if (f.mode === 'drag' || f.mode === 'fly') return;
@@ -393,6 +405,14 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       beginDrag(pid, x, y);
     }, () => {
       if (canFeed() && f.mode === 'spawn') flyToBowl();
+    }, (id) => {
+      if (!canFeed() || f.mode === 'fly' || f.mode === 'drag') return useGame.getState().selectFood(id);
+      useGame.getState().selectFood(id);
+      showFood(id);
+      f.pos.copy(SPAWN);
+      f.scale = 1;
+      f.pointerId = -1;
+      flyToBowl();
     });
     return () => {
       el.removeEventListener('pointerdown', onDown);
@@ -776,11 +796,15 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   return (
     <group ref={root}>
       <primitive object={env.group} />
-      <group ref={petHolder} />
+      <group ref={petHolder} renderOrder={1}>
+        <primitive object={front} />
+      </group>
       <primitive object={shadows.pet} />
-      <primitive object={bowl} position={[BOWL.x, 0, BOWL.z]} />
+      <group renderOrder={2}>
+        <primitive object={bowl} position={[BOWL.x, 0, BOWL.z]} />
+      </group>
       <primitive object={shadows.bowl} position={[BOWL.x, 0.002, BOWL.z]} />
-      <group ref={foodHolder} />
+      <group ref={foodHolder} renderOrder={2} />
       <primitive object={shadows.food} ref={foodShadow} />
       <primitive object={fx.group} />
       <mesh ref={ring} geometry={geo.torus()} material={toon('#FFFFFF', { opacity: 0.85 })} rotation={[-Math.PI / 2, 0, 0]} scale={[0.2, 0.2, 0.05]} />

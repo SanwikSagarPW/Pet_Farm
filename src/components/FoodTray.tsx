@@ -18,7 +18,7 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
       type="button"
       data-food={id}
       disabled={disabled}
-      aria-label={`${name}. Tap to choose, or drag up to the bowl.`}
+      aria-label={`${name}. Tap to feed, or drag up.`}
       aria-pressed={selected}
       style={{ touchAction: 'pan-x' }}
       className={`press relative flex w-24 shrink-0 snap-center flex-col items-center rounded-3xl px-1 pt-1 pb-1.5 shadow-pop ${selected ? 'bg-green-50 ring-4 ring-leaf-dark' : 'bg-white'}`}
@@ -33,7 +33,7 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
         const s = start.current;
         if (!s || s.pid !== e.pointerId || dragged.current) return;
         const dx = e.clientX - s.x, dy = e.clientY - s.y;
-        if (-dy > 12 && -dy > Math.abs(dx)) {
+        if (-dy > 24 && -dy > Math.abs(dx)) {
           dragged.current = true;
           dragBus.start(id, e.clientX, e.clientY, e.pointerId);
         }

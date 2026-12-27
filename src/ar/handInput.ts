@@ -56,7 +56,7 @@ function targetAt(x: number, y: number) {
   const button = el?.closest('button');
   if (button) return button;
   // Include the gaps between cards and a little space above and below the basket.
-  for (const [dx, dy] of [[0, 22], [0, -48], [-6, 0], [6, 0]]) {
+  for (const [dx, dy] of [[0, 24], [0, -48], [0, -72], [-20, 0], [20, 0]]) {
     const item = document.elementFromPoint(x + dx, y + dy)?.closest('[data-food]:enabled');
     if (item) return item;
   }
@@ -80,6 +80,8 @@ export function startHandInput() {
     hover = el;
     hover?.setAttribute('data-hand-hover', '');
   };
+  /** The food last pointed at: closing the fingers moves the aim a little, which mustn't miss it. */
+  let near = { el: null as Element | null, t: 0, x: 0, y: 0 };
   let downEl: Element | null = null;
   let downAt = { x: 0, y: 0, t: 0 };
   let moved = 0;
@@ -102,6 +104,7 @@ export function startHandInput() {
     active = undefined;
     latch.cancel();
     highlight(null);
+    near.el = null;
     handCursor.visible = handCursor.pinching = handState.present = false;
     handState.shape = candidate = firedShape = 'none';
     handState.speed = handState.held = handState.still = candidateFor = 0;
@@ -179,16 +182,18 @@ export function startHandInput() {
       cancel();
       return;
     }
-    const indexCurled = h.world ? fingerBend(h.world, 0) > 2.1 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
+    const indexCurled = h.world ? fingerBend(h.world, 0) > 2.6 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
     const wasClosed = latch.closed;
     const pinching = latch.sample(h.pinch, indexCurled);
     // Opening fingers move the midpoint. Drop at the last held position, not the spread fingertips.
     if (!wasClosed || (pinching && !latch.pending)) steer(tx, ty);
     handCursor.visible = true;
     handCursor.tips = [h.pts[4], h.pts[8]];
-    handCursor.closeness = Math.max(0, Math.min(1, (0.55 - h.pinch) / 0.27));
+    handCursor.closeness = Math.max(0, Math.min(1, (0.7 - h.pinch) / 0.28));
 
-    const target = wasClosed && pinching ? null : targetAt(cx, cy);
+    let target = wasClosed && pinching ? null : targetAt(cx, cy);
+    if (target?.matches('[data-food]')) near = { el: target, t: now, x: cx, y: cy };
+    else if (!wasClosed && pinching && near.el && now - near.t < 500 && Math.hypot(cx - near.x, cy - near.y) < 80) target = near.el;
     highlight(!pinching && target?.matches('button:enabled') ? target : null);
     if (!wasClosed && pinching) {
       moved = 0;

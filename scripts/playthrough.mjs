@@ -55,7 +55,8 @@ try {
       for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'clear']) {
         const original = gl[name];
         gl[name] = function (...args) {
-          if (this.canvas.isConnected) n[name === 'clear' ? 'pictures' : 'draws']++;
+          // A new picture clears the colour; clearing depth alone (the pet's front layer) is not one.
+          if (this.canvas.isConnected && (name !== 'clear' || args[0] & this.COLOR_BUFFER_BIT)) n[name === 'clear' ? 'pictures' : 'draws']++;
           return original.apply(this, args);
         };
       }
@@ -95,11 +96,8 @@ try {
       rows[pet.short]['touch fps'] = Math.round(touched.perSecond);
 
       const food = page.locator('[data-basket] button[aria-label*="drag up"]').first();
-      await food.click();
-      await page.waitForTimeout(1200);
+      await food.click(); // one tap feeds
       budget('food', await measure(500), BUDGET.busy);
-      const bowl = await page.evaluate(() => window.__feedLearn.bowl());
-      await page.mouse.click(bowl.x, bowl.y);
       await page.waitForFunction(() => ['eat', 'refuse'].includes(window.__feedLearn.act()), null, { timeout: 20_000, polling: 16 });
       budget('eating', await measure(500), BUDGET.busy);
       await act('idle');

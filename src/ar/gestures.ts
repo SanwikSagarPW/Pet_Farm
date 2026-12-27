@@ -48,9 +48,9 @@ export class PinchLatch {
   }
 
   sample(ratio: number, curled: boolean) {
-    const open = ratio > 0.46 && !curled;
+    const open = ratio > 0.52 && !curled;
     if (open) this.waitForOpen = false;
-    const change = this.closed ? open : ratio < 0.28 && !curled && !this.waitForOpen;
+    const change = this.closed ? open : ratio < 0.42 && !curled && !this.waitForOpen;
     if (change && this.pending) {
       this.closed = !this.closed;
       this.pending = false;
