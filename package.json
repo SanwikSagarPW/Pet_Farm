@@ -8,6 +8,7 @@
     "build": "npm run validate && tsc --noEmit -p . && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "playthrough": "node scripts/playthrough.mjs",
     "validate": "node scripts/validate-content.mjs",
     "smooth-foods": "node scripts/smooth-foods.mjs"
   },
@@ -20,6 +21,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "browserslist": "^4.30.0",
     "lightningcss": "^1.33.0",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",

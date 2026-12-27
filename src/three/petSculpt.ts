@@ -193,6 +193,7 @@ export function bakeSculpt(key: string, root: THREE.Object3D, s: Sculpt): Promis
         set('aFR', m.fRad, 3);
       }
       g.setIndex(new THREE.BufferAttribute(m.index, 1));
+      g.userData.furry = m.furry;
       g.computeBoundingSphere();
       g.computeBoundingBox();
       g.userData.shared = true;

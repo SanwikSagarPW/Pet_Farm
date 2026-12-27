@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { perf, quality } from '../quality';
-import { COLOR_RANGE } from './petBake';
+import { BALD, COLOR_RANGE } from './petBake';
 
 /**
  * Shared, cached materials and geometries for all procedural models.
@@ -9,12 +9,13 @@ import { COLOR_RANGE } from './petBake';
  */
 
 let gradient: THREE.DataTexture | null = null;
-function toonGradient() {
+export function toonGradient() {
   if (!gradient) {
     const data = new Uint8Array([150, 150, 150, 255, 215, 215, 215, 255, 255, 255, 255, 255]);
     gradient = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
     gradient.minFilter = gradient.magFilter = THREE.NearestFilter;
     gradient.needsUpdate = true;
+    gradient.userData.shared = true;
   }
   return gradient;
 }
@@ -56,8 +57,8 @@ function cached(key: string, make: () => THREE.BufferGeometry) {
   return g;
 }
 
-// ---- Quad-only meshes: every primitive below is built from a subdivided box grid, so the
-// topology is pure quads (each quad is split into two triangles only for the GPU). ----
+// ---- Quad meshes: the primitives below are built from subdivided box grids, so their curved
+// surfaces are pure quads (each quad is split into two triangles only for the GPU). ----
 
 /** Cube-sphere of radius `r` (even quad distribution, no poles). */
 function quadSphere(n: number, r = 1) {
@@ -83,22 +84,53 @@ function quadCapsule(n: number) {
   return g;
 }
 
-/** Cylinder (radius 1 at the bottom, `top` at the top, height 1) from a box grid mapped square -> disc. */
+/**
+ * Cylinder (radius 1 at the bottom, `top` at the top, height 1) with an outline of 4n points.
+ * The lids are flat, so only their outline has points. They are filled with the biggest triangles that fit
+ * (a square, then ever smaller corners): GPUs waste the most work along edges, so slivers would be slower.
+ */
 function quadCylinder(top: number, n: number, rows: number) {
-  const g = new THREE.BoxGeometry(1, 1, 1, n, rows, n);
-  const p = g.attributes.position as THREE.BufferAttribute;
-  const nr = g.attributes.normal as THREE.BufferAttribute;
-  for (let i = 0; i < p.count; i++) {
-    const u = p.getX(i) * 2, v = p.getZ(i) * 2, y = p.getY(i);
-    const x = u * Math.sqrt(1 - (v * v) / 2), z = v * Math.sqrt(1 - (u * u) / 2);
-    const rad = THREE.MathUtils.lerp(1, top, y + 0.5);
-    p.setXYZ(i, x * rad, y, z * rad);
-    if (Math.abs(nr.getY(i)) > 0.5) nr.setXYZ(i, 0, Math.sign(nr.getY(i)), 0);
-    else {
-      const l = Math.hypot(x, z) || 1;
-      nr.setXYZ(i, x / l, 0, z / l);
+  const m = n * 4;
+  const ring: Array<[number, number]> = [];
+  for (let j = 0; j < m; j++) {
+    // Walk round a square, then map it to a disc.
+    const t = ((j % n) / n) * 2 - 1;
+    const [u, v] = [[t, 1], [1, -t], [-t, -1], [-1, t]][Math.floor(j / n)];
+    ring.push([u * Math.sqrt(1 - (v * v) / 2), v * Math.sqrt(1 - (u * u) / 2)]);
+  }
+  const position: number[] = [], normal: number[] = [], index: number[] = [];
+  const quad = (a: number, b: number, c: number, d: number) => index.push(a, b, d, b, c, d);
+  for (let r = 0; r <= rows; r++) {
+    const y = r / rows - 0.5, rad = THREE.MathUtils.lerp(1, top, r / rows);
+    for (const [x, z] of ring) {
+      const l = Math.hypot(x, z);
+      position.push(x * rad, y, z * rad);
+      normal.push(x / l, 0, z / l);
     }
   }
+  for (let r = 0; r < rows; r++) for (let j = 0; j < m; j++) quad(r * m + j, r * m + ((j + 1) % m), (r + 1) * m + ((j + 1) % m), (r + 1) * m + j);
+  for (const side of [1, -1]) {
+    const first = position.length / 3, rad = side > 0 ? top : 1;
+    for (const [x, z] of ring) {
+      position.push(x * rad, side * 0.5, z * rad);
+      normal.push(0, side, 0);
+    }
+    const tri = (a: number, b: number, c: number) => index.push(first + a, first + (side > 0 ? b : c % m), first + (side > 0 ? c % m : b));
+    const corner = (from: number, to: number) => {
+      if (to - from < 2) return;
+      const mid = (from + to) >> 1;
+      tri(from, mid, to);
+      corner(from, mid);
+      corner(mid, to);
+    };
+    tri(0, n, n * 2);
+    tri(0, n * 2, n * 3);
+    for (let q = 0; q < 4; q++) corner(q * n, (q + 1) * n);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  g.setIndex(index);
   return g;
 }
 
@@ -170,14 +202,35 @@ function softGradient() {
   return softRamp;
 }
 
+const NOISE_SIZE = 32;
+let noiseTex: THREE.Data3DTexture | null = null;
+/** Random values on a small repeating 3D grid. The GPU's own texture filter blends them into smooth noise. */
+function noiseTexture() {
+  if (!noiseTex) {
+    const data = new Uint8Array(NOISE_SIZE ** 3);
+    let h = 1;
+    for (let i = 0; i < data.length; i++) data[i] = (h = (h * 16807) % 2147483647) >> 8;
+    noiseTex = new THREE.Data3DTexture(data, NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
+    noiseTex.format = THREE.RedFormat;
+    noiseTex.minFilter = noiseTex.magFilter = THREE.LinearFilter;
+    noiseTex.wrapS = noiseTex.wrapT = noiseTex.wrapR = THREE.RepeatWrapping;
+    noiseTex.needsUpdate = true;
+    noiseTex.userData.shared = true;
+  }
+  return noiseTex;
+}
+
+/** Smooth noise with one texture read, instead of eight hashes per pixel. */
 const NOISE_GLSL = /* glsl */ `
-  float fHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  uniform sampler3D uNoise;
   float fNoise(vec3 x) {
     vec3 i = floor(x), f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(fHash(i), fHash(i + vec3(1, 0, 0)), f.x), mix(fHash(i + vec3(0, 1, 0)), fHash(i + vec3(1, 1, 0)), f.x), f.y),
-               mix(mix(fHash(i + vec3(0, 0, 1)), fHash(i + vec3(1, 0, 1)), f.x), mix(fHash(i + vec3(0, 1, 1)), fHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+    return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / ${NOISE_SIZE}.0).r;
   }
+`;
+
+const HASH_GLSL = /* glsl */ `
+  float fHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 `;
 
 /** Soft colour patches for foods. (Pets have theirs baked into the vertex colours, see petBake.ts.) */
@@ -220,6 +273,7 @@ export function shellGeometry(g: THREE.BufferGeometry, count: number) {
   if (!s) {
     const inst = new THREE.InstancedBufferGeometry();
     inst.index = g.index;
+    inst.setDrawRange(0, g.userData.furry); // bare skin has no layers to draw
     // Only what the fur shader reads: fewer attributes to fetch for every layer.
     for (const name of ['position', 'normal', 'color', 'aFurLen', 'skinIndex', 'skinWeight']) inst.setAttribute(name, g.attributes[name]);
     inst.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(count), 1));
@@ -251,12 +305,13 @@ export function furShellMaterial(density = 115, length = 0.07) {
     sh.uniforms.uLen = { value: length };
     sh.uniforms.uDensity = { value: density };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aLayer;\nattribute float aFurLen;\nvarying vec3 vFurPos;\nvarying float vLayer;\nvarying float vFurLen;\nuniform float uTime;\nuniform float uLen;')
+      .replace('#include <common>', '#include <common>\nattribute float aLayer;\nattribute float aFurLen;\nvarying vec3 vFurPos;\nvarying float vLayer;\nvarying float vFurLen;\nvarying float vStrand;\nuniform float uTime;\nuniform float uLen;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vFurPos = position;
         vLayer = aLayer;
+        vStrand = 0.85 * (1.0 - pow(aLayer, 1.9)); // strands thin out towards the tip
         vFurLen = aFurLen;
         float furL = uLen * aFurLen;
         vec3 sway = vec3(sin(uTime * 2.0 + position.y * 30.0), -0.35, cos(uTime * 1.7 + position.x * 30.0)) * 0.18;
@@ -264,22 +319,23 @@ export function furShellMaterial(density = 115, length = 0.07) {
         transformed.y -= 0.5 * furL * aLayer * aLayer; // strands droop under their own weight`,
       );
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vFurPos;\nvarying float vLayer;\nvarying float vFurLen;\nuniform float uDensity;\n  float fHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vFurPos;\nvarying float vLayer;\nvarying float vFurLen;\nvarying float vStrand;\nuniform float uDensity;\n${HASH_GLSL}`)
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
-        if (vFurLen < 0.06) discard;
+        if (vFurLen < ${BALD}) discard;
         vec3 fq = vFurPos * uDensity;
         float fh = fHash(floor(fq));
         // Clumps: neighbouring strands share a length and a tone, like real fur.
         float ch = fHash(floor(vFurPos * 22.0) + 7.0);
         if (vLayer > 0.7 + 0.3 * ch) discard;
-        // Round strands that thin out towards the tip.
-        if (fh < 0.02 || length(fract(fq) - 0.5) > 0.85 * (1.0 - pow(vLayer, 1.9)) * (0.6 + 0.4 * fh)) discard;`,
+        vec3 fd = fract(fq) - 0.5;
+        float fr = vStrand * (0.6 + 0.4 * fh);
+        if (fh < 0.02 || dot(fd, fd) > fr * fr) discard; // round strands`,
       )
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.rgb *= mix(0.88, 1.1, vLayer) * (0.9 + 0.2 * fh) * (0.94 + 0.12 * ch);');
   };
-  mat.customProgramCacheKey = () => 'fur-shell-v6';
+  mat.customProgramCacheKey = () => 'fur-shell-v7';
   mat.userData.shared = true;
   furMats.set(density, mat);
   return mat;
@@ -347,11 +403,12 @@ export function featherSkinMaterial() {
   if (featherMat) return featherMat;
   const mat = new THREE.MeshToonMaterial({ color: petTint, vertexColors: true, gradientMap: softGradient() });
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNoise = { value: noiseTexture() };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aFC;\nattribute vec3 aFR;\nattribute float aFeather;\nvarying vec3 vPetPos;\nvarying vec3 vFeatherDir;\nvarying vec3 vFScl;\nvarying float vFeather;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPetPos = position;\n  vFeatherDir = (position - aFC) / aFR;\n  vFScl = aFR;\n  vFeather = aFeather;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vPetPos;\n${NOISE_GLSL}\n${FEATHER_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vPetPos;\n${HASH_GLSL}\n${NOISE_GLSL}\n${FEATHER_GLSL}`)
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
@@ -377,15 +434,16 @@ export function featherSkinMaterial() {
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'feather-skin-v4';
+  mat.customProgramCacheKey = () => 'feather-skin-v5';
   mat.userData.shared = true;
   featherMat = mat;
   return mat;
 }
 // ---- Polished food surfaces: same noise variation as the pets, plus a soft rim light. ----
 const polished = new Map<string, THREE.Material>();
-function polishMaterial(src: THREE.Material, noiseScale: number) {
-  const key = `${src.uuid}|${noiseScale.toFixed(2)}`;
+/** `flat`: the model has no normals, so the GPU works out one per triangle by itself. */
+function polishMaterial(src: THREE.Material, noiseScale: number, flat: boolean) {
+  const key = `${src.uuid}|${noiseScale.toFixed(2)}|${flat}`;
   let m = polished.get(key);
   if (m) return m;
   const plain = quality.tier === 'low'; // no per-pixel noise or rim light on the weakest phones
@@ -399,7 +457,9 @@ function polishMaterial(src: THREE.Material, noiseScale: number) {
     opacity: s.opacity,
     gradientMap: softGradient(),
   });
+  (mat as THREE.MeshToonMaterial & { flatShading: boolean }).flatShading = flat;
   if (!plain) mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNoise = { value: noiseTexture() };
     sh.uniforms.uNS = { value: noiseScale };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;\nuniform float uNS;')
@@ -409,7 +469,7 @@ function polishMaterial(src: THREE.Material, noiseScale: number) {
       .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = softVariation(vObjPos, diffuseColor.rgb);')
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.rgb += pow(max(0.0, 1.0 - abs(dot(normal, normalize(vViewPosition)))), 3.0) * 0.14;');
   };
-  if (!plain) mat.customProgramCacheKey = () => 'polished-v2';
+  if (!plain) mat.customProgramCacheKey = () => 'polished-v3';
   mat.userData.shared = true;
   polished.set(key, mat);
   return mat;
@@ -427,7 +487,8 @@ export function polishObject(root: THREE.Object3D) {
     const meshScale = m.getWorldScale(ws).x / rootScale;
     // Noise coordinates are in the mesh's own units, so convert to "model sizes".
     const ns = Math.round((meshScale / size) * 4.5 * 100) / 100;
-    m.material = Array.isArray(m.material) ? m.material.map((x) => polishMaterial(x, ns)) : polishMaterial(m.material, ns);
+    const flat = !m.geometry.attributes.normal;
+    m.material = Array.isArray(m.material) ? m.material.map((x) => polishMaterial(x, ns, flat)) : polishMaterial(m.material, ns, flat);
   });
   return root;
 }
@@ -448,7 +509,8 @@ export function blobShadow(size = 1, opacity = 0.28) {
   }
   const m = new THREE.Mesh(
     geo.circle(),
-    new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity, depthWrite: false }),
+    // The offset keeps it from flickering where it lies on a path of the same height.
+    new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }),
   );
   m.rotation.x = -Math.PI / 2;
   m.position.y = 0.002;
@@ -457,30 +519,59 @@ export function blobShadow(size = 1, opacity = 0.28) {
   return m;
 }
 
-let mergedMat: THREE.Material | null = null;
-type ToonMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
+const mergedMats: { plain?: THREE.Material; skinned?: THREE.Material } = {};
+/** Material of merged meshes. three.js re-checks a material whenever it switches between plain and skinned meshes, so each has its own. */
+export function mergedMaterial(kind: 'plain' | 'skinned') {
+  let m = mergedMats[kind];
+  if (!m) {
+    m = mergedMats[kind] = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonGradient() });
+    m.userData.shared = true;
+  }
+  return m;
+}
 
-/** Bakes meshes (instanced ones too) into a single mesh with vertex colours, in `root`'s space. */
-function mergeMeshes(root: THREE.Object3D, list: ToonMesh[]) {
+type ToonMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
+const asInstanced = (o: THREE.Object3D) => ((o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh) : null);
+
+/** Raw numbers of an attribute, with the step between points and the factor that undoes any packing. */
+function raw(at: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
+  const a = at.array;
+  const max = a instanceof Int16Array ? 32767 : a instanceof Uint16Array ? 65535 : 1;
+  return { a, step: at.itemSize, k: at.normalized ? 1 / max : 1 };
+}
+const to16 = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 65535);
+
+interface BakeOptions {
+  /** Things that move on their own. Each point follows the one its mesh is attached to. */
+  bones?: THREE.Object3D[];
+  /** Leaves out faces that lie on the ground looking down: nobody can ever see them. */
+  onGround?: boolean;
+}
+
+/**
+ * Bakes meshes (instanced ones too) into a single geometry with vertex colours, in `root`'s space.
+ * 28 bytes per point: full positions, 16-bit normals and colours (and 8 more for the bone, if any).
+ */
+export function bakeMeshes(root: THREE.Object3D, list: ToonMesh[], { bones, onGround }: BakeOptions = {}) {
   root.updateMatrixWorld(true);
   const toRoot = root.matrixWorld.clone().invert();
-  const copies = (o: ToonMesh) => ((o as unknown as THREE.InstancedMesh).isInstancedMesh ? (o as unknown as THREE.InstancedMesh).count : 1);
   let verts = 0, corners = 0;
   for (const o of list) {
-    const g = o.geometry, n = copies(o);
+    const g = o.geometry, n = asInstanced(o)?.count ?? 1;
     verts += g.attributes.position.count * n;
     corners += (g.index?.count ?? g.attributes.position.count) * n;
   }
   // Everything goes straight into one set of arrays: no temporary geometry per plank or grass blade.
-  const position = new Float32Array(verts * 3), normal = new Float32Array(verts * 3), color = new Float32Array(verts * 3);
-  const index = verts > 65535 ? new Uint32Array(corners) : new Uint16Array(corners);
+  const position = new Float32Array(verts * 3), normal = new Int16Array(verts * 4), color = new Uint16Array(verts * 4);
+  const skinIndex = new Uint8Array(bones ? verts * 4 : 0), skinWeight = new Uint8Array(bones ? verts * 4 : 0);
+  const index = new Uint32Array(corners);
   const m = new THREE.Matrix4(), one = new THREE.Matrix4(), nm = new THREE.Matrix3(), base = new THREE.Color(), col = new THREE.Color();
   let v = 0, c = 0;
   for (const o of list) {
-    const inst = (o as unknown as THREE.InstancedMesh).isInstancedMesh ? (o as unknown as THREE.InstancedMesh) : null;
-    const { position: P, normal: N, color: own } = o.geometry.attributes as Record<string, THREE.BufferAttribute | undefined>;
-    const p = P!.array, nr = N!.array, ownC = own?.array, idx = o.geometry.index?.array, count = P!.count;
-    for (let k = 0; k < copies(o); k++) {
+    const inst = asInstanced(o), at = o.geometry.attributes;
+    const P = raw(at.position), N = raw(at.normal), C = at.color ? raw(at.color) : null, idx = o.geometry.index?.array, count = at.position.count;
+    const bone = bones ? bones.indexOf(o.parent!) : 0;
+    for (let k = 0; k < (inst?.count ?? 1); k++) {
       m.multiplyMatrices(toRoot, o.matrixWorld);
       if (inst) {
         inst.getMatrixAt(k, one);
@@ -489,58 +580,122 @@ function mergeMeshes(root: THREE.Object3D, list: ToonMesh[]) {
       const e = m.elements, f = nm.getNormalMatrix(m).elements;
       base.copy(o.material.color);
       if (inst?.instanceColor) base.multiply(col.fromBufferAttribute(inst.instanceColor, k));
-      for (let i = 0, a = 0, b = v * 3; i < count; i++, a += 3, b += 3) {
-        const x = p[a], y = p[a + 1], z = p[a + 2], nx = nr[a], ny = nr[a + 1], nz = nr[a + 2];
-        position[b] = e[0] * x + e[4] * y + e[8] * z + e[12];
-        position[b + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
-        position[b + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      for (let i = 0; i < count; i++) {
+        const p = i * P.step, q = i * N.step, a = (v + i) * 3, b = (v + i) * 4;
+        const x = P.a[p] * P.k, y = P.a[p + 1] * P.k, z = P.a[p + 2] * P.k, nx = N.a[q], ny = N.a[q + 1], nz = N.a[q + 2];
+        position[a] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        position[a + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        position[a + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
         const tx = f[0] * nx + f[3] * ny + f[6] * nz, ty = f[1] * nx + f[4] * ny + f[7] * nz, tz = f[2] * nx + f[5] * ny + f[8] * nz;
-        const l = 1 / (Math.hypot(tx, ty, tz) || 1);
-        normal[b] = tx * l;
-        normal[b + 1] = ty * l;
-        normal[b + 2] = tz * l;
-        color[b] = base.r * (ownC ? ownC[a] : 1);
-        color[b + 1] = base.g * (ownC ? ownC[a + 1] : 1);
-        color[b + 2] = base.b * (ownC ? ownC[a + 2] : 1);
+        const l = 32767 / (Math.hypot(tx, ty, tz) || 1);
+        normal[b] = Math.round(tx * l);
+        normal[b + 1] = Math.round(ty * l);
+        normal[b + 2] = Math.round(tz * l);
+        const s = i * (C?.step ?? 0);
+        color[b] = to16(base.r * (C ? C.a[s] * C.k : 1));
+        color[b + 1] = to16(base.g * (C ? C.a[s + 1] * C.k : 1));
+        color[b + 2] = to16(base.b * (C ? C.a[s + 2] * C.k : 1));
+        color[b + 3] = 65535;
+        if (bones) {
+          skinIndex[b] = bone;
+          skinWeight[b] = 255;
+        }
       }
       const n = idx?.length ?? count;
       for (let i = 0; i < n; i++) index[c++] = v + (idx ? idx[i] : i);
       v += count;
     }
   }
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  merged.setAttribute('color', new THREE.BufferAttribute(color, 3));
-  merged.setIndex(new THREE.BufferAttribute(index, 1));
-  if (!mergedMat) {
-    mergedMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonGradient() });
-    mergedMat.userData.shared = true;
+
+  if (onGround) {
+    // Drop the hidden triangles, then close the gaps left by points nobody uses any more.
+    const hidden = (i: number) => position[i * 3 + 1] < 0.05 && normal[i * 4 + 1] < -32000;
+    const place = new Int32Array(verts).fill(-1);
+    c = 0;
+    for (let i = 0; i < corners; i += 3) {
+      if (hidden(index[i]) && hidden(index[i + 1]) && hidden(index[i + 2])) continue;
+      for (let j = i; j < i + 3; j++) {
+        place[index[j]] = 0;
+        index[c++] = index[j];
+      }
+    }
+    v = 0;
+    for (let i = 0; i < verts; i++) {
+      if (place[i] < 0) continue;
+      position.copyWithin(v * 3, i * 3, i * 3 + 3);
+      for (const a of [normal, color, skinIndex, skinWeight]) a.copyWithin(v * 4, i * 4, i * 4 + 4);
+      place[i] = v++;
+    }
+    for (let i = 0; i < c; i++) index[i] = place[index[i]];
   }
+
+  const g = new THREE.BufferGeometry();
+  const set = (name: string, a: THREE.TypedArray, size: number, normalized: boolean) => g.setAttribute(name, new THREE.BufferAttribute(v < verts ? a.slice(0, v * size) : a, size, normalized));
+  set('position', position, 3, false);
+  set('normal', normal, 4, true);
+  set('color', color, 4, true);
+  if (bones) {
+    set('skinIndex', skinIndex, 4, false);
+    set('skinWeight', skinWeight, 4, true);
+  }
+  const used = index.subarray(0, c);
+  g.setIndex(new THREE.BufferAttribute(v > 65535 ? used.slice() : new Uint16Array(used), 1));
+  return g;
+}
+
+/** The plain, visible toon meshes under `root`: the ones that can be merged. */
+export function toonParts(root: THREE.Object3D, instances = false) {
+  const list: ToonMesh[] = [];
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && o.visible && !(o as ToonMesh).material.transparent && (instances || !asInstanced(o))) list.push(o as ToonMesh);
+  });
+  return list;
+}
+
+function removeParts(list: THREE.Object3D[]) {
   for (const o of list) {
     o.removeFromParent();
     disposeObject(o);
   }
-  root.add(new THREE.Mesh(merged, mergedMat));
 }
 
-const canMerge = (o: THREE.Object3D) => (o as THREE.Mesh).isMesh && o.visible && !(o as ToonMesh).material.transparent;
-
-/** Merges a whole group whose parts never move on their own: a fence of 40 planks becomes one draw call. */
-export function mergeStatic<T extends THREE.Object3D>(root: T): T {
-  const list: ToonMesh[] = [];
-  root.traverse((o) => void (canMerge(o) && list.push(o as ToonMesh)));
-  if (list.length) mergeMeshes(root, list);
+/**
+ * Merges a whole group whose parts never move on their own: a fence of 40 planks becomes one draw call.
+ * `instances: false` leaves piles of repeated grains alone: they are one draw call already, and merged
+ * they would take many times the memory.
+ */
+export function mergeStatic<T extends THREE.Object3D>(root: T, { instances = true, onGround = false } = {}): T {
+  const parts = toonParts(root, instances);
+  if (!parts.length) return root;
+  const merged = new THREE.Mesh(bakeMeshes(root, parts, { onGround }), mergedMaterial('plain'));
+  merged.matrixAutoUpdate = false; // never moves within its group
+  removeParts(parts);
+  root.add(merged);
   return root;
 }
 
-/** For moving things: merges the plain parts within each group, keeping groups that move separately. */
-export function mergeParts<T extends THREE.Object3D>(root: T): T {
-  for (const c of [...root.children]) if (c.children.length) mergeParts(c);
-  const list = root.children.filter((c) => canMerge(c) && !c.children.length && !(c as THREE.InstancedMesh).isInstancedMesh) as ToonMesh[];
-  if (list.length > 1) mergeMeshes(root, list);
-  return root;
+/**
+ * For things that move: turns all `parts` into the geometry of ONE skinned mesh, so the GPU puts each part in place.
+ * Every group that holds a part is added to `bones`; animations keep turning and moving those groups as before.
+ * Pass `ready` to reuse the geometry of an identical model.
+ */
+export function skinParts(root: THREE.Object3D, parts: ToonMesh[], bones: THREE.Object3D[], ready?: THREE.BufferGeometry) {
+  for (const p of parts) if (!bones.includes(p.parent!)) bones.push(p.parent!);
+  const g = ready ?? bakeMeshes(root, parts, { bones });
+  removeParts(parts);
+  return g;
 }
+
+/** Adds a mesh that follows `skeleton`, whose bones must be in their resting place right now. */
+export function addSkinned(root: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, skeleton: THREE.Skeleton) {
+  const skinned = new THREE.SkinnedMesh(g, m);
+  skinned.frustumCulled = false;
+  skinned.raycast = () => undefined; // touches test simple invisible shapes instead
+  root.add(skinned);
+  root.updateMatrixWorld(true);
+  skinned.bind(skeleton);
+}
+
 /** Dispose an object tree, skipping shared cached resources. */
 export function disposeObject(root: THREE.Object3D) {
   root.traverse((o) => {

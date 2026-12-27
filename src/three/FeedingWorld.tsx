@@ -12,9 +12,12 @@ import { dragBus } from './dragBus';
 import { createEffects } from './effects';
 import { createFoodModel, createPetModel, type PetModel } from './models';
 import { buildEnvironment } from './environments';
+import { stir } from './pace';
 import { BITE_PERIOD } from './pets';
+import { reducedMotion } from '../utils/reducedMotion';
 import { occlusionHole } from './Occluder';
-import { heartTexture, makeBowl, questionTexture, sleepTexture, sprite } from './sprites';
+import { dotTrail, risingHearts, sleepyZs } from './particles';
+import { makeBowl, questionTexture, sprite } from './sprites';
 import { blobShadow, disposeObject, geo, toon } from './toon';
 import { screenRect } from '../utils/screenRect';
 
@@ -54,7 +57,6 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   const root = useRef<THREE.Group>(null!);
   const petHolder = useRef<THREE.Group>(null!);
   const foodHolder = useRef<THREE.Group>(null!);
-  const hint = useRef<THREE.Group>(null!);
   const ring = useRef<THREE.Mesh>(null!);
   const foodShadow = useRef<THREE.Mesh>(null!);
   const [pet, setPet] = useState<PetModel | null>(null);
@@ -72,9 +74,9 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   const env = useMemo(() => buildEnvironment(animal.home, areaRadius, animal.color), [animal.home, animal.color, areaRadius]);
   useEffect(() => () => disposeObject(env.group), [env]);
   const shadows = useMemo(() => ({ pet: blobShadow(1, 0.3), bowl: blobShadow(bowlR * 2.6, 0.25), food: blobShadow(0.32, 0.25) }), [bowlR]);
-  const hearts = useMemo(() => [0, 1, 2].map(() => sprite(heartTexture(), 0.16)), []);
+  const { hearts, zees, hint } = useMemo(() => ({ hearts: risingHearts(), zees: sleepyZs(), hint: dotTrail(SPAWN, BOWL) }), []);
+  useEffect(() => () => [hearts, zees, hint].forEach((p) => disposeObject(p.mesh)), [hearts, zees, hint]);
   const question = useMemo(() => sprite(questionTexture(), 0.3), []);
-  const zees = useMemo(() => [0, 1, 2].map(() => sprite(sleepTexture(), 0.12)), []);
   const fx = useMemo(() => createEffects(), []);
   useEffect(() => () => fx.dispose(), [fx]);
 
@@ -112,7 +114,9 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     let alive = true;
     let model: PetModel | null = null;
     createPetModel(animal).then(async (m) => {
-      await gl.compileAsync(m.root, camera, scene); // shaders build in the background, not during a frame
+      // Shaders build in the background, not during a frame. The stage includes crumbs, hearts and
+      // stars that are still hidden, so the first bite doesn't have to wait for them either.
+      await Promise.all([gl.compileAsync(m.root, camera, scene), root.current && gl.compileAsync(root.current, camera, scene)]);
       if (!alive) return m.dispose();
       model = m;
       petHolder.current.add(m.root);
@@ -505,8 +509,9 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     // ---- Food movement ----
     if (f.mode === 'spawn') {
       f.scale = Math.min(1, f.scale + dt * 4);
-      holder.position.set(SPAWN.x, Math.abs(Math.sin(f.t * 3)) * 0.05, SPAWN.z);
-      holder.rotation.set(0, holder.rotation.y + dt * 0.8, 0);
+      const gentle = reducedMotion();
+      holder.position.set(SPAWN.x, gentle ? 0 : Math.abs(Math.sin(f.t * 3)) * 0.05, SPAWN.z);
+      holder.rotation.set(0, holder.rotation.y + (gentle ? 0 : dt * 0.8), 0);
     } else if (f.mode === 'drag') {
       const carry = aim(f.x, f.y) ? 'ready' : f.pointerId === HAND_POINTER_ID ? 'hand' : 'touch';
       if (useAR.getState().carry !== carry) useAR.getState().set({ carry });
@@ -566,19 +571,13 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
 
     // Bowl wobble when food lands / during bites
     s.bowlWobble *= Math.exp(-dt * 4);
-    const w = s.bowlWobble;
+    const w = reducedMotion() ? 0 : s.bowlWobble;
     bowl.rotation.set(Math.sin(s.t * 25) * 0.08 * w, 0, Math.cos(s.t * 21) * 0.08 * w);
     bowl.scale.set(bowlR * (1 + 0.04 * w), bowlR * (1 - 0.1 * w * Math.abs(Math.sin(s.t * 25))), bowlR * (1 + 0.04 * w));
 
     // Hint: dots travelling from the food to the bowl
-    hint.current.visible = f.mode === 'spawn' && canFeed();
-    if (hint.current.visible) {
-      hint.current.children.forEach((d, i) => {
-        const k = (f.t * 0.6 + i / hint.current.children.length) % 1;
-        d.position.set(THREE.MathUtils.lerp(SPAWN.x, BOWL.x, k), 0.05 + Math.sin(k * Math.PI) * 0.25, THREE.MathUtils.lerp(SPAWN.z, BOWL.z, k));
-        d.scale.setScalar(0.025 * Math.sin(k * Math.PI) + 0.005);
-      });
-    }
+    hint.mesh.visible = f.mode === 'spawn' && canFeed();
+    hint.uniforms.uTime.value = reducedMotion() ? f.t * 0.4 : f.t;
 
     // ---- Pet acting ----
     const walkTo = (z: number, speed: number) => {
@@ -666,6 +665,8 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     // ---- Real hands: ride on an open palm, follow a pointing finger ----
     const hs = handState;
     const pr = s.palm;
+    // Anything going on gets the full frame rate (see pace.ts).
+    if ((s.act !== 'idle' && s.act !== 'sleep') || f.mode === 'drag' || f.mode === 'fly' || f.mode === 'return' || hs.present || pr.k > 0) stir();
     const cam = activeCamera();
     const rect = viewRect();
     pr.cool -= dt;
@@ -761,28 +762,16 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
 
     // Reaction sprites (they follow the pet, even onto the palm)
     const px = ph.position.x, py = ph.position.y, pz = ph.position.z;
-    const heartsOn = s.act === 'happy' || s.act === 'tickle' || s.act === 'cheer';
-    hearts.forEach((h, i) => {
-      h.visible = heartsOn;
-      if (heartsOn) {
-        const k = (s.actT * 0.7 + i / 3) % 1;
-        h.position.set(px + (i - 1) * 0.18, py + petTop + k * 0.35, pz + 0.1);
-        h.scale.setScalar((s.act === 'happy' ? 0.16 : 0.11) * (0.6 + 0.4 * Math.sin(k * Math.PI)));
-        (h.material as THREE.SpriteMaterial).opacity = 1 - k;
-      }
-    });
+    hearts.mesh.visible = s.act === 'happy' || s.act === 'tickle' || s.act === 'cheer';
+    hearts.uniforms.uTime.value = zees.uniforms.uTime.value = s.actT;
+    hearts.uniforms.uSize.value = s.act === 'happy' ? 0.16 : 0.11;
+    hearts.uniforms.uFrom.value.set(px, py + petTop, pz + 0.1);
     question.visible = s.act === 'confused';
     question.position.set(px + 0.22, py + petTop + Math.sin(s.actT * 4) * 0.03, pz + 0.1);
     question.scale.setScalar(0.3 * Math.min(1, s.actT * 5));
-    const sleeping = s.act === 'sleep';
-    zees.forEach((z, i) => {
-      z.visible = sleeping && s.actT > 0.5;
-      if (!z.visible) return;
-      const k = (s.actT * 0.45 + i / 3) % 1;
-      z.position.set(px + 0.12 + k * 0.18 + Math.sin(k * 6) * 0.03, py + petTop * 0.8 + k * 0.4, pz + 0.05);
-      z.scale.setScalar(0.07 + k * 0.09);
-      (z.material as THREE.SpriteMaterial).opacity = Math.sin(k * Math.PI);
-    });  });
+    zees.mesh.visible = s.act === 'sleep' && s.actT > 0.5;
+    zees.uniforms.uFrom.value.set(px + 0.12, py + petTop * 0.8, pz + 0.05);
+  });
 
   return (
     <group ref={root}>
@@ -795,18 +784,10 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       <primitive object={shadows.food} ref={foodShadow} />
       <primitive object={fx.group} />
       <mesh ref={ring} geometry={geo.torus()} material={toon('#FFFFFF', { opacity: 0.85 })} rotation={[-Math.PI / 2, 0, 0]} scale={[0.2, 0.2, 0.05]} />
-      <group ref={hint}>
-        {[0, 1, 2].map((i) => (
-          <mesh key={i} geometry={geo.sphere(8)} material={toon('#FFFFFF', { opacity: 0.9 })} />
-        ))}
-      </group>
-      {hearts.map((h, i) => (
-        <primitive key={i} object={h} />
-      ))}
+      <primitive object={hint.mesh} />
+      <primitive object={hearts.mesh} />
       <primitive object={question} />
-      {zees.map((z, i) => (
-        <primitive key={'z' + i} object={z} />
-      ))}
+      <primitive object={zees.mesh} />
     </group>
   );
 }

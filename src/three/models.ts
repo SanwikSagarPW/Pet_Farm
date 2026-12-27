@@ -3,7 +3,7 @@ import type { Animal, Food, ModelRef, PetMood } from '../game/types';
 import { quality } from '../quality';
 import { FOOD_BUILDERS, genericFood } from './foods';
 import { animatePet, PET_BUILDERS } from './pets';
-import { disposeObject, polishObject } from './toon';
+import { disposeObject, mergeStatic, polishObject } from './toon';
 
 export interface PetModel {
   root: THREE.Object3D;
@@ -182,17 +182,9 @@ export async function createPetModel(animal: Animal, small = false): Promise<Pet
  * smooth shapes like the pets; `split` keeps real hard edges (box corners, leaf tips) sharp.
  * The shipped foods are smoothed ahead of time (scripts/smooth-foods.mjs), so this only runs
  * for a newly added GLB. Done once on the cached GLB, so every clone shares the geometry.
+ * Smoothed models have no normals: the GPU works them out per triangle (see polishMaterial).
  */
 async function smoothShading(scene: THREE.Object3D, url: string) {
-  scene.traverse((o) => {
-    const m = o as THREE.Mesh;
-    // Smoothed ahead of time: only the per-corner normals are missing.
-    if (!m.isMesh || !m.geometry.userData.smoothed || m.geometry.attributes.normal) return;
-    const g = m.geometry.toNonIndexed();
-    g.computeVertexNormals();
-    g.userData.smoothed = true;
-    m.geometry = g;
-  });
   // Boxy packaging (milk carton, tin) should keep its corners.
   if (/carton|can\.glb/.test(url) || !quality.foodSmoothing) return;
   const rough: THREE.Mesh[] = [];
@@ -204,11 +196,27 @@ async function smoothShading(scene: THREE.Object3D, url: string) {
   const { LoopSubdivision } = await import('three-subdivide');
   for (const m of rough) {
     const g = LoopSubdivision.modify(m.geometry, quality.foodSmoothing, { split: true, uvSmooth: false, preserveEdges: false, maxTriangles: 12000 });
-    g.computeVertexNormals();
+    g.deleteAttribute('normal');
     g.userData.smoothed = true;
     m.geometry = g;
   }
 }
+
+const builtFoods = new Map<string, THREE.Object3D>();
+/** A built-in food as one mesh (plus its pile of grains, if any). Copies share everything on the GPU. */
+function builtFood(food: Food) {
+  let o = builtFoods.get(food.id);
+  if (!o) {
+    const build = FOOD_BUILDERS[food.model.procedural ?? ''];
+    o = polishObject(mergeStatic(build ? build() : genericFood(food.color), { instances: false }));
+    o.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) (c as THREE.Mesh).geometry.userData.shared = true;
+    });
+    builtFoods.set(food.id, o);
+  }
+  return o.clone(true);
+}
+
 export async function createFoodModel(food: Food): Promise<THREE.Object3D> {
   if (food.model.glb) {
     try {
@@ -227,6 +235,5 @@ export async function createFoodModel(food: Food): Promise<THREE.Object3D> {
       console.warn(`Could not load ${food.model.glb}, using built-in model`, e);
     }
   }
-  const build = FOOD_BUILDERS[food.model.procedural ?? ''];
-  return polishObject(build ? build() : genericFood(food.color));
+  return builtFood(food);
 }

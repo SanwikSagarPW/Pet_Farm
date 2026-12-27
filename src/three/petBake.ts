@@ -326,7 +326,30 @@ export interface PackedMesh {
   feather: Float32Array | null;
   fCenter: Float32Array | null;
   fRad: Float32Array | null;
+  /** Triangles that can grow fur come first. */
   index: Uint16Array | Uint32Array;
+  /** How many of the numbers in `index` belong to those. */
+  furry: number;
+}
+
+/** Below this length the fur shader draws nothing. */
+export const BALD = 0.06;
+
+/**
+ * Sorts the triangles: furry ones first, bare skin (nose, eyes, soles) last. The fur then draws only the
+ * first part of the same list, instead of throwing the bare ones away again in every layer.
+ */
+function furFirst(index: Uint32Array, furLen: Float32Array) {
+  const sorted = new Uint32Array(index.length);
+  let front = 0, back = index.length;
+  for (let i = 0; i < index.length; i += 3) {
+    const t = index.subarray(i, i + 3);
+    if (t.some((v) => furLen[v] >= BALD)) {
+      sorted.set(t, front);
+      front += 3;
+    } else sorted.set(t, (back -= 3));
+  }
+  return { sorted, furry: front };
 }
 
 /** Brightest coat colour that can be stored. The pet materials multiply by it again. */
@@ -347,6 +370,7 @@ export function packMesh(m: BakedMesh): PackedMesh {
     skinWeight[v * 4] = rest;
   }
   const feathered = m.feather.some((f) => f > 0);
+  const { sorted, furry } = furFirst(m.index, m.furLen);
   return {
     position: m.position,
     normal,
@@ -357,6 +381,7 @@ export function packMesh(m: BakedMesh): PackedMesh {
     feather: feathered ? m.feather : null,
     fCenter: feathered ? m.fCenter : null,
     fRad: feathered ? m.fRad : null,
-    index: n < 65536 ? new Uint16Array(m.index) : m.index,
+    index: n < 65536 ? new Uint16Array(sorted) : sorted,
+    furry,
   };
 }

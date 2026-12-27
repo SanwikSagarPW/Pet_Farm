@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { PetMood } from '../game/types';
 import { quality } from '../quality';
 import { bakeSculpt, Sculpt } from './petSculpt';
-import { featherSkinMaterial, furShellMaterial, furTime, geo, mergeParts, mesh, petSkinMaterial, pivot, shellGeometry, toon } from './toon';
+import { addSkinned, bakeMeshes, featherSkinMaterial, furShellMaterial, furTime, geo, mergedMaterial, mesh, petSkinMaterial, pivot, shellGeometry, skinParts, toon, toonParts } from './toon';
 
 /** Seconds per bite while eating. The feeding director uses the same value to sync crumbs and sounds. */
 export const BITE_PERIOD = 0.46;
@@ -61,22 +61,20 @@ export interface PetRig {
 const S = geo.sphere;
 type V3 = [number, number, number];
 
-const eyes = new Map<number, THREE.Mesh>();
-function eye(pos: V3, r: number) {
-  let e = eyes.get(r);
-  if (!e) {
-    e = mergeParts(pivot([0, 0, 0], mesh(S(), '#2E2520', [0, 0, 0], r), mesh(S(10), '#FFFFFF', [r * 0.35, r * 0.4, r * 0.75], r * 0.32))).children[0] as THREE.Mesh;
-    e.geometry.userData.shared = true;
-    eyes.set(r, e);
-  }
-  return pivot(pos, new THREE.Mesh(e.geometry, e.material));
-}
+const eye = (pos: V3, r: number) => pivot(pos, mesh(S(), '#2E2520', [0, 0, 0], r), mesh(S(10), '#FFFFFF', [r * 0.35, r * 0.4, r * 0.75], r * 0.32));
 
-function blush(pos: V3, r: number) {
-  const m = new THREE.Mesh(S(12), toon('#F7A1A1', { opacity: 0.75 }));
-  m.position.set(...pos);
-  m.scale.set(r, r * 0.6, r * 0.3);
-  return m;
+const blushes = new Map<string, THREE.BufferGeometry>();
+/** Both rosy cheeks, as one see-through mesh. */
+function blush([x, y, z]: V3, r: number) {
+  const key = `${x},${y},${z},${r}`;
+  let g = blushes.get(key);
+  if (!g) {
+    const cheeks = [x, -x].map((cx) => mesh(S(12), '#FFFFFF', [cx, y, z], [r, r * 0.6, r * 0.3]) as Parameters<typeof bakeMeshes>[1][number]);
+    g = bakeMeshes(pivot([0, 0, 0], ...cheeks), cheeks);
+    g.userData.shared = true;
+    blushes.set(key, g);
+  }
+  return new THREE.Mesh(g, toon('#F7A1A1', { opacity: 0.75 }));
 }
 
 function newRig(kind: Kind, height: number, mouthForward: number): PetRig {
@@ -98,28 +96,27 @@ function newRig(kind: Kind, height: number, mouthForward: number): PetRig {
   };
 }
 
+/** The merged small parts of each kind of pet. */
+const extras = new Map<Kind, THREE.BufferGeometry>();
+
 /**
  * Bakes the sculpt into ONE skinned mesh bound to the rig's pivots, plus (for furry pets)
- * fur shells over the same mesh. Accessories (eyes, nose, tongue...) stay as small parts.
+ * fur shells over the same mesh. The small parts (eyes, nose, tongue, whiskers...) become one
+ * more skinned mesh, so a whole pet is four draw calls however many parts it has.
  */
 async function finish(r: PetRig, s: Sculpt, surface: 'fur' | 'feather', { shells, small }: PetDetail) {
   // Bake in the rest pose (ears have a resting tilt).
   r.ears.forEach((e) => e.rotation.set(...((e.userData.rest as V3) ?? [0, 0, 0])));
   const geometry = await bakeSculpt(r.kind, r.root, s);
+  const bones = s.bones();
+  const parts = skinParts(r.root, toonParts(r.root), bones, extras.get(r.kind));
+  parts.userData.shared = true;
+  extras.set(r.kind, parts);
   r.root.updateMatrixWorld(true);
-  const skeleton = new THREE.Skeleton(s.bones() as unknown as THREE.Bone[]);
-  const add = (g: THREE.BufferGeometry, m: THREE.Material) => {
-    const skinned = new THREE.SkinnedMesh(g, m);
-    skinned.frustumCulled = false;
-    // Known already; otherwise three.js re-skins every vertex on the CPU to work it out.
-    skinned.boundingBox = geometry.boundingBox!.clone();
-    skinned.boundingSphere = geometry.boundingSphere!.clone();
-    skinned.raycast = () => undefined;
-    r.root.add(skinned);
-    skinned.bind(skeleton);
-  };
-  add(geometry, surface === 'feather' ? featherSkinMaterial() : petSkinMaterial());
-  if (surface === 'fur') add(shellGeometry(geometry, shells), furShellMaterial(small ? 38 : quality.strands));
+  const skeleton = new THREE.Skeleton(bones as unknown as THREE.Bone[]);
+  addSkinned(r.root, geometry, surface === 'feather' ? featherSkinMaterial() : petSkinMaterial(), skeleton);
+  if (surface === 'fur') addSkinned(r.root, shellGeometry(geometry, shells), furShellMaterial(small ? 38 : quality.strands), skeleton);
+  addSkinned(r.root, parts, mergedMaterial('skinned'), skeleton);
 
   // Touches and petting test this simple egg shape instead of every triangle of the pet.
   const hit = mesh(S(8), '#FFFFFF');
@@ -168,7 +165,7 @@ function buildRabbit(d: PetDetail): Promise<PetRig> {
     .clear(h, [-0.11, 0.17, 0.27], 0.075)
     .clear(h, [0.11, 0.17, 0.27], 0.075)
     .clear(h, [0, 0.07, 0.3], [0.07, 0.07, 0.07]);
-  h.add(blush([0.17, 0.06, 0.22], 0.05), blush([-0.17, 0.06, 0.22], 0.05));
+  h.add(blush([0.17, 0.06, 0.22], 0.05));
   r.nose = pivot([0, 0.1, 0.3], mesh(S(), P, [0, 0, 0], [0.04, 0.03, 0.03]));
   r.mouth = pivot([0, 0.005, 0.275], mesh(S(10), '#7A4E4E', [0, 0, 0], [0.028, 0.03, 0.014]), mesh(geo.box(), '#FFFFFF', [0, 0.014, 0.008], [0.022, 0.014, 0.006]));
   h.add(r.nose, r.mouth);
@@ -211,7 +208,7 @@ function buildCat(d: PetDetail): Promise<PetRig> {
     .clear(h, [-0.08, 0.11, 0.19], 0.065)
     .clear(h, [0.08, 0.11, 0.19], 0.065)
     .clear(h, [0, 0.05, 0.21], [0.05, 0.05, 0.05]);
-  h.add(blush([0.15, 0.04, 0.14], 0.04), blush([-0.15, 0.04, 0.14], 0.04));
+  h.add(blush([0.15, 0.04, 0.14], 0.04));
   for (const side of [-1, 1]) for (const tilt of [0.12, -0.08]) h.add(mesh(geo.box(), '#FFFFFF', [side * 0.17, 0.03 + tilt * 0.15, 0.17], [0.13, 0.006, 0.006], [0, 0, side * tilt]));
   r.nose = pivot([0, 0.065, 0.21], mesh(S(10), P, [0, 0, 0], [0.026, 0.018, 0.015]));
   r.mouth = pivot([0, 0.025, 0.2], mesh(S(10), '#7A4E4E', [0, 0, 0], [0.026, 0.024, 0.012]), mesh(S(10), P, [0, -0.008, 0.006], [0.014, 0.01, 0.006]));
@@ -257,7 +254,7 @@ function buildDog(d: PetDetail): Promise<PetRig> {
     .clear(h, [0.09, 0.14, 0.21], 0.075)
     .clear(h, [0, 0.06, 0.3], [0.07, 0.06, 0.06])
     .clear(h, [0, -0.07, 0.24], [0.08, 0.06, 0.1]);
-  h.add(blush([0.16, 0.05, 0.16], 0.045), blush([-0.16, 0.05, 0.16], 0.045));
+  h.add(blush([0.16, 0.05, 0.16], 0.045));
   r.nose = pivot([0, 0.06, 0.3], mesh(S(), '#3B2A22', [0, 0, 0], [0.045, 0.035, 0.03]), mesh(S(8), '#FFFFFF', [0.015, 0.015, 0.022], 0.009));
   // Lower jaw (part of the mesh, bare) with a pink tongue hanging out
   r.jaw = pivot([0, -0.03, 0.14], mesh(S(10), '#F2677A', [0, -0.055, 0.13], [0.05, 0.018, 0.1], [0.35, 0, 0]));
@@ -307,7 +304,7 @@ function buildChick(d: PetDetail): Promise<PetRig> {
     .cone(h, [-0.03, 0.35, -0.01], [-0.08, 0.46, -0.03], 0.03, 0.005, Y, { ...F, feather: 0, k: 0.03 })
     // Upper beak
     .cone(h, [0, 0.145, 0.235], [0, 0.135, 0.34], 0.05, 0.01, O, { fur: 0, k: 0.012 });
-  h.add(blush([0.17, 0.09, 0.19], 0.05), blush([-0.17, 0.09, 0.19], 0.05));
+  h.add(blush([0.17, 0.09, 0.19], 0.05));
   r.jaw = pivot([0, 0.115, 0.25]);
   s.cone(r.jaw, [0, 0, 0], [0, 0, 0.075], 0.035, 0.008, '#E8873A', { fur: 0, k: 0.008 });
   h.add(r.jaw);

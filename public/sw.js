@@ -13,6 +13,24 @@ const SHELL = /^(index\.html|icon\.svg|assets\/(?!draco|DRACO|KTX2|basis|meshopt
 const BIG = /\.(wasm|task|tflite)$|vision_wasm/;
 const pathOf = (url) => decodeURIComponent(new URL(url).pathname.slice(new URL(self.registration.scope).pathname.length));
 
+const downloads = new Map();
+/**
+ * Stores a file, downloading it only once however many ask at the same moment (the hand tracker is
+ * often wanted by the game while it is still being stored ahead of time).
+ */
+function store(cache, request) {
+  const url = typeof request === 'string' ? request : request.url;
+  let job = downloads.get(url);
+  if (!job) {
+    job = fetch(request)
+      .then((res) => (res.ok ? cache.put(url, res) : undefined))
+      .catch(() => undefined)
+      .finally(() => downloads.delete(url));
+    downloads.set(url, job);
+  }
+  return job;
+}
+
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
@@ -89,13 +107,13 @@ self.addEventListener('fetch', (event) => {
       // The files are the same for every kind of request, so headers like "Vary: Origin" don't matter.
       const cached = await cache.match(req, { ignoreSearch: true, ignoreVary: true });
       if (cached) return cached;
-      const res = await fetch(req);
-      if (res.ok && BIG.test(url.pathname)) {
+      if (BIG.test(url.pathname)) {
         // Cloning a response keeps whatever one side hasn't read yet in memory: 20-50 MB for the hand
         // tracker. So these go to storage first and are read back from there.
-        const stored = await cache.put(req, res).then(() => cache.match(req, { ignoreVary: true })).catch(() => null);
-        return stored || fetch(req);
+        await store(cache, req);
+        return (await cache.match(req, { ignoreVary: true })) || fetch(req);
       }
+      const res = await fetch(req);
       if (res.ok && res.type === 'basic') event.waitUntil(cache.put(req, res.clone()));
       return res;
     }),
@@ -111,8 +129,7 @@ self.addEventListener('message', (event) => {
       Promise.all(
         urls.map(async (u) => {
           if (await cache.match(u, { ignoreVary: true })) return;
-          const res = await fetch(u).catch(() => null);
-          if (res && res.ok) await cache.put(u, res);
+          await store(cache, u);
         }),
       ),
     ),

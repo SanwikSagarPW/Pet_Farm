@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { audio } from '../../audio/AudioEngine';
 import { sparkleTexture, sprite } from '../sprites';
 import { quality } from '../../quality';
-import { geo, mergeParts, mergeStatic, mesh, toon } from '../toon';
+import { geo, mergedMaterial, mergeStatic, mesh, skinParts, toon, toonParts, addSkinned } from '../toon';
+import { reducedMotion } from '../../utils/reducedMotion';
 import { backyard } from './backyard';
 import { hitArea, rand, type Builder, type Environment } from './common';
 import { farmyard } from './farmyard';
@@ -89,18 +90,36 @@ function grassTufts(radius: number, colors: string[]) {
   return inst;
 }
 
-/**
- * The whole world in as few draw calls as possible: everything that never moves becomes ONE
- * mesh, and the plain parts of each tappable prop are merged too.
- */
-function flatten(env: Environment) {
-  const moving = new Set<THREE.Object3D>(env.props.map((pr) => pr.object));
-  const scenery = new THREE.Group();
-  for (const c of [...env.group.children]) {
-    if (moving.has(c)) mergeParts(c);
-    else if (!((c as THREE.Mesh).material as THREE.Material | undefined)?.transparent) scenery.add(c);
+/** Taps test one invisible box around a prop instead of every triangle in it. */
+function addHitBox(prop: THREE.Object3D) {
+  prop.updateMatrixWorld(true);
+  const toProp = prop.matrixWorld.clone().invert(), box = new THREE.Box3(), part = new THREE.Box3();
+  for (const p of toonParts(prop)) {
+    p.geometry.computeBoundingBox();
+    box.union(part.copy(p.geometry.boundingBox!).applyMatrix4(p.matrixWorld).applyMatrix4(toProp));
   }
-  env.group.add(mergeStatic(scenery));
+  if (box.isEmpty()) return;
+  const hit = mesh(geo.box(), '#FFFFFF');
+  box.getCenter(hit.position);
+  box.getSize(hit.scale);
+  hit.visible = false;
+  prop.add(hit);
+}
+
+/**
+ * The whole world in two draw calls: everything that never moves becomes one mesh, and
+ * everything that does (props, butterfly) becomes one skinned mesh that the GPU puts in place.
+ */
+function flatten(env: Environment, butterfly: THREE.Object3D) {
+  const moving = new Set<THREE.Object3D>([butterfly, ...env.props.map((pr) => pr.object)]);
+  const scenery = new THREE.Group();
+  for (const c of [...env.group.children]) if (!moving.has(c) && !((c as THREE.Mesh).material as THREE.Material | undefined)?.transparent) scenery.add(c);
+  env.props.forEach((pr) => addHitBox(pr.object));
+  const bones: THREE.Object3D[] = [];
+  const geometry = skinParts(env.group, [...moving].flatMap((o) => toonParts(o)), bones);
+  env.group.add(mergeStatic(scenery, { onGround: true }));
+  env.group.updateMatrixWorld(true);
+  addSkinned(env.group, geometry, mergedMaterial('skinned'), new THREE.Skeleton(bones as THREE.Bone[]));
 }
 
 /**
@@ -117,7 +136,6 @@ function addButterfly(env: Environment, radius: number, color: string) {
   });
   bug.add(mesh(geo.sphere(6), '#4A3A36', [0, 0, 0], [0.008, 0.008, 0.03]));
   bug.scale.setScalar(1.4);
-  mergeParts(bug).traverse((o) => (o.raycast = () => undefined));
   env.group.add(bug);
 
   let t = rand(0, 10);
@@ -131,7 +149,7 @@ function addButterfly(env: Environment, radius: number, color: string) {
   const update = env.update;
   env.update = (dt) => {
     update(dt);
-    t += dt;
+    t += reducedMotion() ? dt * 0.3 : dt; // slower flight and wingbeat for motion-sensitive players
     if (party > 0) {
       party -= dt;
       target.set(Math.cos(t * 3) * 0.45, 0.85 + Math.sin(t * 6) * 0.08, Math.sin(t * 3) * 0.45 - 0.1);
@@ -156,12 +174,13 @@ function addButterfly(env: Environment, radius: number, color: string) {
       if (at) pointAt.copy(at);
     },
   };
+  return bug;
 }
+
 export function buildEnvironment(home: string | undefined, radius: number, accent: string): Environment {
   const env = (THEMES[home ?? ''] ?? meadow)({ radius, accent });
   const { grass, critter } = AMBIENCE[home ?? ''] ?? AMBIENCE.hutch;
   if (grass) env.group.add(grassTufts(radius, grass));
-  flatten(env);
-  addButterfly(env, radius, critter);
+  flatten(env, addButterfly(env, radius, critter));
   return addBonusStar(env, radius);
 }

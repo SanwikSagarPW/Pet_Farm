@@ -3,6 +3,7 @@ import { onFrame, ORDER } from '../frameLoop';
 import { getAnimal, getFood } from '../game/content';
 import { quality } from '../quality';
 import { createFoodModel, createPetModel } from './models';
+import { reducedMotion } from '../utils/reducedMotion';
 import { disposeObject } from './toon';
 
 /**
@@ -131,7 +132,7 @@ function frame(now: number, dt: number) {
     if (budget-- > 0) draw(v, now);
     else waiting = true;
   }
-  if (still || !shown.length) {
+  if (still || reducedMotion() || !shown.length) {
     if (!waiting) sleep();
     return;
   }

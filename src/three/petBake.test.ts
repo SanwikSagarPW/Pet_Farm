@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from 'vitest';
-import { bakeMesh, COLOR_RANGE, packMesh, type BakeBlob } from './petBake';
+import { BALD, bakeMesh, COLOR_RANGE, packMesh, type BakeBlob } from './petBake';
 
 const ball = (o: Partial<BakeBlob>): BakeBlob => ({
   ell: true, bone: 0, inv: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], a: [0, 0, 0], b: [0, 0, 0], r: [0.3, 0.2, 0.3], center: [0, 0, 0],
@@ -29,6 +29,17 @@ describe('pet meshes', () => {
       expect(packed.skinWeight.subarray(v * 4, v * 4 + 4).reduce((a, b) => a + b, 0)).toBe(255);
       for (let c = 0; c < 3; c++) expect((packed.color[v * 4 + c] / 65535) * COLOR_RANGE).toBeCloseTo(mesh.color[v * 3 + c], 4);
     }
+  });
+
+  it('list the triangles that grow fur first, and lose none', () => {
+    const mesh = bake(ball({}), ball({ ...ear, fur: 0 }));
+    const { index, furry } = packMesh(mesh);
+    const hairy = (i: number) => [0, 1, 2].some((k) => mesh.furLen[index[i + k]] >= BALD);
+    expect(furry).toBeGreaterThan(0);
+    expect(furry).toBeLessThan(index.length);
+    for (let i = 0; i < index.length; i += 3) expect(hairy(i)).toBe(i < furry);
+    const list = (a: ArrayLike<number>) => Array.from({ length: a.length / 3 }, (_, t) => `${a[t * 3]},${a[t * 3 + 1]},${a[t * 3 + 2]}`).sort();
+    expect(list(index)).toEqual(list(mesh.index));
   });
 
   it('carry feather data only for feathered pets', () => {

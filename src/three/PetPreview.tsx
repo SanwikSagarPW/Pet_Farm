@@ -8,15 +8,16 @@ import { Lights } from './Environment';
 import { createPetModel, setModelRenderer, type PetModel } from './models';
 import { PerfGovernor } from './PerfGovernor';
 import { useContextRecovery } from './useContextRecovery';
-import { heartTexture, sprite } from './sprites';
-import { blobShadow, geo, toon } from './toon';
+import { risingHearts } from './particles';
+import { blobShadow, disposeObject, geo, toon } from './toon';
 
 function Pet({ animal, mood, cheer, tickledAt }: { animal: Animal; mood: PetMood; cheer?: boolean; tickledAt: number }) {
   const holder = useRef<THREE.Group>(null!);
   const [pet, setPet] = useState<PetModel | null>(null);
   const { camera, size, gl } = useThree();
   const moodRef = useRef<{ mood: PetMood; t: number }>({ mood, t: 0 });
-  const hearts = useRef(cheer ? [0, 1, 2].map(() => sprite(heartTexture(), 0.14)) : []);
+  const hearts = useMemo(() => (cheer ? risingHearts([0.25, 0, 0, 0.4], 0.5, [0.14, 0, 0]) : null), [cheer]);
+  useEffect(() => () => void (hearts && disposeObject(hearts.mesh)), [hearts]);
   const shadow = useMemo(() => blobShadow(1.2, 0.3), []);
 
   useEffect(() => {
@@ -65,11 +66,10 @@ function Pet({ animal, mood, cheer, tickledAt }: { animal: Animal; mood: PetMood
     const tickling = performance.now() - tickledAt < 1200;
     const current: PetMood = tickling ? 'tickle' : r.mood === 'select' && r.t > 1.6 ? 'idle' : r.mood;
     pet?.update(current, step);
-    hearts.current.forEach((s, i) => {
-      const k = (r.t * 0.5 + i / 3) % 1;
-      s.position.set((i - 1) * 0.25, (pet?.height ?? 1) + 0.05 + k * 0.4, 0.2);
-      (s.material as THREE.SpriteMaterial).opacity = 1 - k;
-    });
+    if (!hearts) return;
+    hearts.mesh.visible = true;
+    hearts.uniforms.uTime.value = r.t;
+    hearts.uniforms.uFrom.value.set(0, (pet?.height ?? 1) + 0.05, 0.2);
   });
 
   return (
@@ -77,9 +77,7 @@ function Pet({ animal, mood, cheer, tickledAt }: { animal: Animal; mood: PetMood
       <group ref={holder} rotation={[0, -0.35, 0]} />
       <primitive object={shadow} />
       <mesh geometry={geo.cylinder(1, 40)} material={toon('#FFFFFF', { opacity: 0.55 })} position={[0, -0.04, 0]} scale={[0.75, 0.08, 0.75]} />
-      {hearts.current.map((h, i) => (
-        <primitive key={i} object={h} />
-      ))}
+      {hearts && <primitive object={hearts.mesh} />}
     </>
   );
 }

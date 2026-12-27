@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { audio } from '../../audio/AudioEngine';
 import { makeBowl } from '../sprites';
-import { geo, mesh, toon } from '../toon';
+import { waterSpray } from '../particles';
+import { geo, mesh } from '../toon';
 import { fence, ground, hitArea, house, oneShot, scatter, type Builder, type Prop } from './common';
 
 /** Buddy's backyard: bouncy ball, a sprinkler to splash in, a hydrant, a tree and a picket fence. */
@@ -46,27 +47,13 @@ export const backyard: Builder = ({ radius, accent }) => {
   const sprinkler = new THREE.Group();
   sprinkler.position.set(radius * 0.2, 0, -radius * 0.7);
   sprinkler.add(mesh(geo.cylinder(1, 10), '#5E9A66', [0, 0.03, 0], [0.05, 0.06, 0.05]), mesh(geo.cylinder(1, 10), '#8DC9E8', [0, 0.09, 0], [0.025, 0.08, 0.025]), hitArea(0.16, 0.1));
-  const DROPS = 10;
-  const drops = new THREE.InstancedMesh(geo.sphere(6), toon('#BFE6F7'), DROPS);
-  drops.frustumCulled = false;
-  drops.visible = false;
-  sprinkler.add(drops);
+  const drops = waterSpray(10, '#BFE6F7');
+  drops.mesh.visible = false;
+  sprinkler.add(drops.mesh);
   const spray = oneShot(2.2);
-  const dm = new THREE.Matrix4(), dq = new THREE.Quaternion();
-  let sprayT = 0;
-  const at = new THREE.Vector3(), size = new THREE.Vector3(0.02, 0.02, 0.02);
   updates.push((dt) => {
-    const k = spray.step(dt);
-    drops.visible = k !== null;
-    if (k === null) return;
-    sprayT += dt;
-    for (let i = 0; i < DROPS; i++) {
-      const phase = (sprayT * 1.6 + i / DROPS) % 1;
-      const a = (i / DROPS) * Math.PI * 2 + sprayT * 2;
-      const r = phase * 0.28;
-      drops.setMatrixAt(i, dm.compose(at.set(Math.cos(a) * r, 0.12 + Math.sin(phase * Math.PI) * 0.3, Math.sin(a) * r), dq, size));
-    }
-    drops.instanceMatrix.needsUpdate = true;
+    drops.mesh.visible = spray.step(dt) !== null;
+    if (drops.mesh.visible) drops.uniforms.uTime.value += dt;
   });
   props.push({ object: sprinkler, reaction: 'cheer', tap: () => (spray.start(), audio.play('whoosh'), sprinkler.position.clone().setY(0.3)) });
   group.add(sprinkler);
