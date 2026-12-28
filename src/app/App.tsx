@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { detectAR, type ARSupport } from '../ar/capabilities';
 import { audio } from '../audio/AudioEngine';
+import { Backdrop } from '../components/Backdrop';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { SettingsSheet } from '../components/SettingsSheet';
 import { useGame } from '../game/store';
@@ -9,11 +10,12 @@ import { hasWebGL2 } from '../utils/support';
 
 function BlockedScreen({ title, text }: { title: string; text: string }) {
   return (
-    <main className="app-height grid place-items-center sky-bg p-6 text-center">
-      <div className="max-w-sm rounded-3xl bg-white p-6 shadow-soft">
+    <main className="app-height room grid place-items-center p-6 text-center">
+      <Backdrop />
+      <div className="panel max-w-sm rounded-3xl p-6">
         <h1 className="mb-2 text-3xl font-black">Feed &amp; Learn</h1>
         <p className="text-lg font-semibold">{title}</p>
-        <p className="mt-3 text-sm text-bark-soft">{text}</p>
+        <p className="mt-3 text-sm text-mist">{text}</p>
       </div>
     </main>
   );

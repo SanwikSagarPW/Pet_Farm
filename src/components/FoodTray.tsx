@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { HAND_POINTER_ID } from '../ar/handInput';
 import { audio } from '../audio/AudioEngine';
 import { classInfo, foods, getRule } from '../game/content';
 import { dragBus } from '../three/dragBus';
+import { SelectedBadge } from './Tiles';
 import { Thumb } from './Thumb';
 import { Icon } from './Icons';
 
@@ -21,7 +22,7 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
       aria-label={`${name}. Tap to feed, or drag up.`}
       aria-pressed={selected}
       style={{ touchAction: 'pan-x' }}
-      className={`press relative flex w-24 shrink-0 snap-center flex-col items-center rounded-3xl px-1 pt-1 pb-1.5 shadow-pop ${selected ? 'bg-green-50 ring-4 ring-leaf-dark' : 'bg-white'}`}
+      className={`press relative flex w-24 shrink-0 snap-center flex-col items-center tile px-1 pt-1 pb-1.5 ${selected ? 'tile-on' : ''}`}
       onPointerDown={(e) => {
         if (!e.isPrimary || disabled) return;
         start.current = { x: e.clientX, y: e.clientY, pid: e.pointerId };
@@ -53,15 +54,15 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
         onSelect(id);
       }}
     >
-      <span className="absolute top-1 right-1 size-3 rounded-full ring-2 ring-white" style={{ background: classInfo[cls].color }} />
-      {selected && <Icon.Check size={18} className="absolute top-1 left-1 text-green-800" />}
+      <span className="absolute top-1 right-1 size-3 rounded-full ring-2 ring-night" style={{ background: classInfo[cls].color }} />
+      {selected && <SelectedBadge />}
       <Thumb kind="food" id={id} alt="" color={color} className="size-14 short:size-11" />
       <span className="w-full truncate text-center font-display text-sm font-extrabold">{name}</span>
     </button>
   );
 });
 
-export function FoodTray({ animalId, selectedId, onSelect, disabled }: { animalId: string; selectedId?: string; onSelect: (id: string) => void; disabled?: boolean }) {
+export function FoodTray({ animalId, selectedId, onSelect, disabled, status, ready }: { animalId: string; selectedId?: string; onSelect: (id: string) => void; disabled?: boolean; status: ReactNode; ready: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   const [ends, setEnds] = useState({ left: true, right: false });
   useEffect(() => {
@@ -78,7 +79,7 @@ export function FoodTray({ animalId, selectedId, onSelect, disabled }: { animalI
   }, []);
   const arrow = (dir: 'left' | 'right') => (
     <button type="button" aria-label={dir === 'left' ? 'Previous foods' : 'More foods'} disabled={disabled || ends[dir]}
-      className="press grid h-16 w-11 shrink-0 place-items-center rounded-2xl bg-sun disabled:opacity-30"
+      className="press grid h-16 w-10 shrink-0 kicon place-items-center"
       onClick={() => {
         const el = list.current!;
         el.scrollBy({ left: (dir === 'left' ? -1 : 1) * Math.max(104, el.clientWidth - 100), behavior: 'smooth' });
@@ -87,7 +88,12 @@ export function FoodTray({ animalId, selectedId, onSelect, disabled }: { animalI
     </button>
   );
   return (
-    <div data-ui data-basket role="group" aria-label="Food basket" className={`flex shrink-0 items-center rounded-t-[1.75rem] bg-cream px-1 pt-1 safe-bottom ${disabled ? 'opacity-50' : ''}`}>
+    <div data-ui data-basket role="group" aria-label="Food basket" className="relative mx-auto w-full max-w-3xl shrink-0">
+      <div className="panel relative z-10 mx-auto -mb-3.5 flex w-fit max-w-[90%] items-center gap-2 rounded-2xl px-5 py-1.5 font-display text-lg leading-tight font-black short:py-1 short:text-base">
+        <Icon.Cutlery size={20} className="text-sky" />
+        <span role="status" className={ready ? 'text-gold' : ''}>{status}</span>
+      </div>
+      <div className={`panel flex items-center rounded-t-[1.75rem] border-b-0 px-1.5 pt-4 safe-bottom ${disabled ? 'opacity-60' : ''}`}>
       {arrow('left')}
       <div ref={list} className="no-scrollbar flex min-w-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto p-2">
         {foods.map((f) => (
@@ -95,6 +101,7 @@ export function FoodTray({ animalId, selectedId, onSelect, disabled }: { animalI
         ))}
       </div>
       {arrow('right')}
+      </div>
     </div>
   );
 }

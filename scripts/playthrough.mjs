@@ -80,7 +80,7 @@ try {
       await page.waitForTimeout(2500);
       budget('menu', await measure(), BUDGET.menu);
 
-      await page.getByRole('button', { name: `Feed ${pet.short}!` }).click();
+      await page.getByRole('button', { name: 'Play', exact: true }).click();
       await page.getByRole('button', { name: `Go to ${pet.short}` }).click();
       await act('idle');
       await page.waitForTimeout(3000); // the last tap's full-rate time runs out

@@ -10,6 +10,7 @@
     "test": "vitest run",
     "playthrough": "node scripts/playthrough.mjs",
     "validate": "node scripts/validate-content.mjs",
+    "backdrops": "node scripts/render-backdrops.mjs",
     "smooth-foods": "node scripts/smooth-foods.mjs"
   },
   "devDependencies": {

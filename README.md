@@ -6,7 +6,7 @@ in each food, drag food into the bowl, see how the pet reacts and answer a quick
 - **4 pets:** Coco the rabbit, Mimi the cat, Buddy the puppy and Chick the baby chicken – each with its own home (hutch, cat house, kennel, coop).
 - **18 foods** with real nutrition values (USDA FoodData Central, Feedipedia, NRC, AAFCO).
 - **Animal-specific feeding rules** (Staple / Good extra / Treat / Not safe) with vet-reference sources.
-- **Made for young kids:** big buttons, colour + icon badges, chunky Kenney buttons, tap-the-bowl shortcut.
+- **Made for young kids:** big golden buttons, colour + icon badges, a mood bar, levels and awards, tap-the-bowl shortcut.
 - **No backend, no accounts, no paid services.** Progress is stored on the device (localStorage).
 
 ## Quick start
@@ -44,12 +44,12 @@ Pages serves those files directly; it does not compile the TypeScript. Do not ed
 
 ## How to play
 
-1. **Pick a pet** and tap foods to learn about them, or go straight to the pet.
+1. **Pick a pet** with the arrows or the cards, press **Play**, then tap foods to learn about them or go straight to the pet.
 2. **Hand play:** aim the ring at a basket card. When it has a blue outline, pinch thumb and index
    finger together. Keep them together, move to the bowl, then open them at **Let go now!**
 3. **Touch:** tap a food, then **Feed** or the bowl. You can also swipe food up and drop it in the ring.
    Swipe sideways or use the arrows to see more foods. The gear opens the pet controls and trick tips.
-4. Watch the pet react, answer a quick question and collect up to **3 stars**.
+4. Watch the pet react, answer a quick question and collect up to **3 stars**. Every 5 stars is a new level; **Awards** on the home screen shows what is left to do (`src/game/awards.ts`).
 
 ## AR modes (all free, no printed marker needed)
 
@@ -79,6 +79,7 @@ exactly what is missing.
 3. Model: put a `.glb` in `public/models/foods/` and set `"model": { "glb": "/models/foods/banana.glb" }`.
    Run `npm run smooth-foods` once to round it ahead of time (otherwise phones do it while loading).
    Without a GLB the food gets a coloured placeholder shape automatically.
+   Pets leave bite marks in every food by themselves (`src/three/edible.ts`). Optional: `"inside": "#FFF2CF"` sets the colour under the skin, and `SERVED` in `src/three/foods.ts` pours a food from a tin or bag into the bowl.
 
 "Super powers" (nutrients the food is rich in) are calculated from the numbers – nothing to curate.
 
@@ -101,6 +102,7 @@ npx @gltf-transform/cli optimize in.glb out.glb --compress draco --texture-compr
 ```
 
 ### Images and sound
+- **Backdrops:** each pet's home behind the menus is a picture of a 3D set, in a tall and a wide shape (`public/assets/scenes`). The sets are in `scripts/backdrops`; run `npm run backdrops` after changing one (add `-- meadow --draft` for a quick look). `src/components/Backdrop.tsx` picks one by the animal's `home`. Colours, panels, tiles and buttons are defined in `src/styles/index.css`.
 - **Icons** are 64×64 white PNGs with 16 levels of transparency; the game tints them.
 - **Food colours** come from one shared 64×64 palette, `public/models/food/Textures/colormap.png`. If you copy in the
   original 512×512 Kenney file again, shrink it by averaging 8×8 blocks so neighbouring colours don't mix.
@@ -158,7 +160,7 @@ targets (`vite.config.ts`). Tested end-to-end in Chromium (Edge), Firefox and We
 Every pet has a full set of procedural animations (no download, smooth on low-end phones):
 idle breathing and blinking, random fidgets (sniffing, hops, grooming, paw licks, stretches, meows, play bows, barks, tail wags,
 pecking, wing flaps), watching the food while it is dragged, excitement as it reaches the bowl,
-then **walk → sniff → bites (crumbs fly, food shrinks, bowl wobbles) → chew → “yum” → happy hop with hearts and sparkles**.
+then **walk → sniff → bites (bite marks show the inside of the food, piles lose grains, crumbs fly, bowl wobbles, “Nom!”) → chew with full cheeks, crumbs falling → gulp, “Yum!” → happy hop with hearts and sparkles**.
 Unsafe food: sniff → polite “no thanks” (lean back, head shake), the food is nudged out → “?”.
 Tap a pet at any time to make it giggle.
 

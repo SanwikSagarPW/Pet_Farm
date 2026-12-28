@@ -42,6 +42,8 @@ export interface Food {
   category: string;
   model: ModelRef;
   color: string;
+  /** Colour under the skin, seen where a pet has taken a bite. */
+  inside?: string;
   kidFact: string;
   fact: string;
   serving: { text: string; source: string };

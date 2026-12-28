@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { animals, foods, getAnimal, getFood, getRule } from './content';
+import { getAwards, getLevel } from './awards';
 import { feed, isInBowl } from './FeedingSystem';
 import { countStars, pickQuestion } from './LearningSystem';
 import { getPowers } from './nutrition';
@@ -87,5 +88,17 @@ describe('learning', () => {
     p = progressOps.finishChallenge(p, 3);
     expect(p.animals).toEqual(['rabbit']);
     expect(p).toMatchObject({ challenges: 1, stars: 3 });
+  });
+
+  it('goes up a level every five stars', () => {
+    expect(getLevel(4)).toEqual({ level: 1, part: 0.8 });
+    expect(getLevel(5)).toEqual({ level: 2, part: 0 });
+  });
+
+  it('finishes awards from saved progress and never counts past the goal', () => {
+    const awards = getAwards({ ...emptyProgress(), challenges: 3, stars: 40, animals: ['rabbit'] });
+    expect(awards.find((a) => a.id === 'first')).toMatchObject({ have: 1, goal: 1 });
+    expect(awards.find((a) => a.id === 'stars')).toMatchObject({ have: 15, goal: 15 });
+    expect(awards.find((a) => a.id === 'pets')).toMatchObject({ have: 1, goal: animals.length });
   });
 });

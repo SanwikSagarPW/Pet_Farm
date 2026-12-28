@@ -2,11 +2,11 @@ import { Component, type ReactNode } from 'react';
 
 export function LoadingScreen({ text = 'Loading…' }: { text?: string }) {
   return (
-    <div className="grid h-full place-items-center sky-bg" role="status">
-      <div className="flex flex-col items-center gap-4">
+    <div className="grid h-full place-items-center room" role="status">
+      <div className="panel flex flex-col items-center gap-3 rounded-3xl px-8 py-5">
         <div className="flex gap-2">
-          {['#83B98A', '#F5CB69', '#F18C7B'].map((c, i) => (
-            <span key={c} className="bob size-5 rounded-full" style={{ background: c, animationDelay: `${i * 0.15}s` }} />
+          {['#6fdc7f', '#ffc53d', '#ff7a66'].map((c, i) => (
+            <span key={c} className="animate-pulse size-5 rounded-full" style={{ background: c, animationDelay: `${i * 0.15}s` }} />
           ))}
         </div>
         <p className="font-display text-xl font-extrabold">{text}</p>

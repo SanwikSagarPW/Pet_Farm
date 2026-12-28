@@ -34,7 +34,7 @@ export function HandCursor() {
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 z-40">
       <div ref={ring} className="absolute top-0 left-0 size-14 rounded-full border-4 border-white opacity-0 shadow-[0_0_0_2px_#174578,0_3px_10px_#0005]">
-        <span ref={icon} className="absolute -top-5 -right-4 rounded-full bg-white p-1 text-lg leading-none shadow-pop empty:hidden" />
+        <span ref={icon} className="absolute -top-5 -right-4 rounded-full bg-panel p-1 text-lg leading-none shadow-pop empty:hidden" />
       </div>
       {[0, 1].map((i) => (
         <div key={i} ref={(el) => void (tips.current[i] = el)} className="absolute top-0 left-0 size-3.5 rounded-full bg-white opacity-0 shadow-[0_0_6px_rgba(0,0,0,0.35)]" />

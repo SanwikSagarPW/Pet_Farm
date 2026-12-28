@@ -322,7 +322,9 @@ export function SurfaceRig({ orientation, video, petHeight, realHeightM, childre
 // Mode C – Camera view: no world tracking, the child moves/sizes the pet with buttons.
 // ---------------------------------------------------------------------------------------
 export function CameraRig({ petHeight, children }: { petHeight: number; children: ReactNode }) {
-  useStageCamera(petHeight, 90, 230);
+  // Except on landscape phones, the mood bar has its own row below the header: keep the ears clear of it.
+  const top = useThree(({ size: { width, height } }) => (height <= 600 && width > height ? 90 : Math.min(200, height * 0.24)));
+  useStageCamera(petHeight, top, 230);
   const stage = useRef<THREE.Group>(null!);
   useFrame(() => {
     const { offset, sizeBoost, rotation } = useAR.getState();

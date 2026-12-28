@@ -10,14 +10,15 @@ import { useGame } from '../game/store';
 import type { Animal, PetMood } from '../game/types';
 import { dragBus } from './dragBus';
 import { createEffects } from './effects';
-import { createFoodModel, createPetModel, type PetModel } from './models';
+import type { Edible } from './edible';
+import { createEdibleFood, createPetModel, createServedFood, type PetModel } from './models';
 import { buildEnvironment } from './environments';
 import { stir } from './pace';
 import { BITE_PERIOD } from './pets';
 import { reducedMotion } from '../utils/reducedMotion';
 import { occlusionHole } from './Occluder';
 import { dotTrail, risingHearts, sleepyZs } from './particles';
-import { makeBowl, questionTexture, sprite } from './sprites';
+import { makeBowl, questionTexture, sprite, wordTexture } from './sprites';
 import { blobShadow, disposeObject, geo, toon } from './toon';
 import { drawAbove, frontLayer } from './layers';
 import { screenRect } from '../utils/screenRect';
@@ -42,6 +43,9 @@ type Act = 'select' | 'idle' | 'walkIn' | 'sniff' | 'eat' | 'chew' | 'yum' | 'ha
 const BOWL = new THREE.Vector3(0, 0, 0.42);
 const SPAWN = new THREE.Vector3(0.52, 0, 0.78);
 const LIFT = 0.16;
+const CHEW_SECONDS = 1.3;
+const WORDS = ['Nom!', 'Mmm!', 'Yum!'] as const;
+const WORD_SECONDS = 0.75;
 const MAX_R = 1.6;
 /** Calm moments where the pet is free to play (not in the middle of eating). */
 const PLAYFUL: Act[] = ['idle', 'tickle', 'greet', 'spin', 'beg', 'sleep', 'cheer'];
@@ -67,7 +71,7 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   const dropR = bowlR + 0.15;
   const mouth = pet?.mouthForward ?? 0.4;
   const homeZ = BOWL.z - mouth - 0.32;
-  const eatZ = BOWL.z - mouth + 0.06;
+  const eatZ = BOWL.z - mouth - 0.04; // close enough to reach in, with the paws outside the bowl
 
   const bowl = useMemo(() => makeBowl(bowlR, animal.color), [bowlR, animal.color]);
       // The pet's home area, sized so every pet fits comfortably on it.
@@ -78,6 +82,12 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   const { hearts, zees, hint } = useMemo(() => ({ hearts: risingHearts(), zees: sleepyZs(), hint: dotTrail(SPAWN, BOWL) }), []);
   useEffect(() => () => [hearts, zees, hint].forEach((p) => disposeObject(p.mesh)), [hearts, zees, hint]);
   const question = useMemo(() => sprite(questionTexture(), 0.3), []);
+  const word = useMemo(() => {
+    const s = sprite(wordTexture(WORDS[0]), 0.3);
+    s.material.depthTest = false; // readable even next to a very fluffy pet
+    return s;
+  }, []);
+  useEffect(() => () => word.material.dispose(), [word]);
   const fx = useMemo(() => createEffects(), []);
   const front = useMemo(() => frontLayer(), []);
   useEffect(() => drawAbove(bowl, 2), [bowl]);
@@ -95,6 +105,11 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     biteTotal: 4,
     foodPulse: 0,
     bowlWobble: 0,
+    /** Little jump of the food as it lands or is bitten: 1 -> 0. */
+    hop: 0,
+    munches: 0,
+    crumbColors: [] as string[],
+    word: { t: 9, x: 0, y: 0, z: 0 },
     prev: new THREE.Vector3(),
     tilt: new THREE.Vector2(),
     look: new THREE.Vector3(),
@@ -149,11 +164,11 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
   }, [homeZ]);
 
   // ----- Food models: built once per food, reused -----
-  const foodCache = useRef(new Map<string, THREE.Object3D>());
+  const foodCache = useRef(new Map<string, Edible>());
   useEffect(() => {
     const cache = foodCache.current;
     return () => {
-      cache.forEach((o) => disposeObject(o));
+      cache.forEach((e) => disposeObject(e.object));
       cache.clear();
     };
   }, []);
@@ -167,18 +182,39 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     const t = setTimeout(async () => {
       for (const f of samples) {
         if (!f || !alive || foodCache.current.has(f.id)) continue;
-        const o = await createFoodModel(f);
-        if (!alive || foodCache.current.has(f.id)) return disposeObject(o);
-        drawAbove(o, 2);
-        foodCache.current.set(f.id, o);
-        await gl.compileAsync(o, camera, scene);
+        const e = await createEdibleFood(f);
+        if (!alive || foodCache.current.has(f.id)) return disposeObject(e.object);
+        drawAbove(e.object, 2);
+        foodCache.current.set(f.id, e);
+        await gl.compileAsync(e.object, camera, scene);
       }
+      const grains = foods.find((f) => f.id === 'oats');
+      const poured = alive && grains && served(grains.id);
+      if (poured) await gl.compileAsync(poured.object, camera, scene);
+      WORDS.forEach((w) => gl.initTexture(wordTexture(w)));
     }, 600);
     return () => {
       alive = false;
       clearTimeout(t);
     };
   }, [pet, gl, camera, scene]);
+
+  /** The food as it looks in the bowl, if it is poured there from a tin, bag or dish. */
+  const served = (id: string) => {
+    const key = `${id}:bowl`;
+    const food = getFood(id);
+    let e = foodCache.current.get(key) ?? null;
+    if (!e && food && (e = createServedFood(food))) {
+      drawAbove(e.object, 2);
+      foodCache.current.set(key, e);
+    }
+    return e;
+  };
+
+  const say = (text: (typeof WORDS)[number], x: number, y: number, z: number) => {
+    word.material.map = wordTexture(text);
+    st.current.word = { t: 0, x, y, z };
+  };
 
   const showFood = (id: string | undefined) => {
     const f = st.current.food;
@@ -191,14 +227,17 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     }
     f.id = id;
     const cached = foodCache.current.get(id);
-    if (cached) holder.add(cached);
+    if (cached) {
+      cached.reset();
+      holder.add(cached.object);
+    }
     else {
       const food = getFood(id);
       if (food)
-        createFoodModel(food).then((o) => {
-          foodCache.current.set(id, o);
-          drawAbove(o, 2);
-          if (st.current.food.id === id) holder.add(o);
+        createEdibleFood(food).then((e) => {
+          foodCache.current.set(id, e);
+          drawAbove(e.object, 2);
+          if (st.current.food.id === id && !holder.children.length) holder.add(e.object);
         });
     }
   };
@@ -524,7 +563,10 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     s.actT += dt;
     s.t += dt;
     f.t += dt;
-    const foodColor = () => getFood(f.id)?.color ?? '#FFFFFF';
+    const foodColors = () => {
+      const food = getFood(f.id);
+      return food ? [food.color, food.inside ?? food.color] : ['#FFFFFF'];
+    };
 
     // ---- Food movement ----
     if (f.mode === 'spawn') {
@@ -568,14 +610,25 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
             s.limited = outcome.cls === 'LIMITED';
             s.bites = 0;
             s.biteTotal = s.limited ? 2 : 4;
+            s.hop = 1;
+            const poured = s.willEat && served(f.id);
+            if (poured) {
+              poured.reset();
+              holder.clear();
+              holder.add(poured.object);
+              fx.crumbs(new THREE.Vector3(BOWL.x, 0.16, BOWL.z), foodColors(), 14, 0.6);
+            }
             setAct('walkIn');
           }
         }
       }
     } else if (f.mode === 'eaten') {
-      holder.position.set(BOWL.x, 0.06, BOWL.z);
-      holder.rotation.x = holder.rotation.z = 0;
+      const jump = reducedMotion() ? 0 : s.hop;
+      holder.position.set(BOWL.x, 0.06 + Math.abs(Math.sin(jump * Math.PI * 2)) * 0.07 * jump, BOWL.z);
+      holder.rotation.x = 0;
+      holder.rotation.z = Math.sin(jump * Math.PI * 3) * 0.16 * jump;
     }
+    s.hop = Math.max(0, s.hop - dt * 2.4);
     s.prev.copy(holder.position);
     s.foodPulse = Math.max(0, s.foodPulse - dt * 5);
     const p = s.foodPulse;
@@ -625,21 +678,37 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
         const biteIdx = Math.min(s.biteTotal, Math.floor(s.actT / BITE_PERIOD + 0.5));
         while (s.bites < biteIdx) {
           s.bites++;
-          fx.crumbs(new THREE.Vector3(BOWL.x, 0.14, BOWL.z), foodColor(), 7, 0.9);
+          const last = s.bites >= s.biteTotal;
+          const side = s.bites % 2 ? 1 : -1;
+          (foodCache.current.get(`${f.id}:bowl`) ?? foodCache.current.get(f.id))?.bite(s.bites, s.biteTotal, holder.rotation.y);
+          fx.crumbs(new THREE.Vector3(BOWL.x + side * 0.05, 0.24, BOWL.z + 0.05), foodColors(), last ? 13 : 9, 1.05);
           audio.play('bite');
-          s.foodPulse = 1;
-          s.bowlWobble = Math.max(s.bowlWobble, 0.35);
+          if (!last) say(WORDS[(s.bites - 1) % 2], BOWL.x + (side > 0 ? 0.38 : -0.3), 0.5, BOWL.z + 0.1);
+          s.foodPulse = 0.6;
+          s.hop = Math.max(s.hop, 0.3);
+          s.bowlWobble = Math.max(s.bowlWobble, 0.45);
         }
-        f.scale = THREE.MathUtils.damp(f.scale, 1 - s.bites / s.biteTotal, 12, dt);
+        // The last mouthful goes down whole.
+        if (s.bites >= s.biteTotal) f.scale = THREE.MathUtils.damp(f.scale, 0, 16, dt);
         if (s.actT > s.biteTotal * BITE_PERIOD + 0.15) {
+          s.crumbColors = foodColors();
           showFood(undefined);
           setAct('chew');
-          audio.play('munch');
+          s.munches = 0;
+          fx.sparkle(new THREE.Vector3(BOWL.x, 0.16, BOWL.z)); // licked clean
         }
         break;
       }
       case 'chew':
-        if (s.actT > 0.8) setAct('yum');
+        if (pet && s.munches < 3 && s.actT > s.munches * 0.4) {
+          s.munches++;
+          audio.play('munch');
+          fx.crumbs(root.current.worldToLocal(pet.mouth(new THREE.Vector3())), s.crumbColors, 4, 0.35);
+        }
+        if (s.actT > CHEW_SECONDS) {
+          setAct('yum');
+          say('Yum!', 0.42, petTop * 0.85, s.petZ + 0.3);
+        }
         break;
       case 'yum':
         if (s.actT > 0.7) {
@@ -778,6 +847,14 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       }
     }
     fx.update(dt);
+    const wd = s.word, wk = (wd.t += dt) / WORD_SECONDS;
+    word.visible = wk < 1;
+    if (word.visible) {
+      const pop = reducedMotion() ? 1 : Math.min(1, wk * 6) * (1 + 0.35 * Math.sin(Math.min(1, wk * 3) * Math.PI));
+      word.position.set(wd.x, wd.y + wk * 0.12, wd.z);
+      word.scale.set(0.44 * pop, 0.22 * pop, 1);
+      word.material.opacity = Math.min(1, (1 - wk) * 3);
+    }
     env.update(dt);
 
     // Reaction sprites (they follow the pet, even onto the palm)
@@ -811,6 +888,9 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       <primitive object={hint.mesh} />
       <primitive object={hearts.mesh} />
       <primitive object={question} />
+      <group renderOrder={3}>
+        <primitive object={word} />
+      </group>
       <primitive object={zees.mesh} />
     </group>
   );

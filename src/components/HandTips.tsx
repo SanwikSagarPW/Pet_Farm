@@ -20,8 +20,8 @@ export function HandTips({ pet }: { pet: string }) {
   }, []);
   const [icon, text] = tips[i % tips.length];
   return (
-    <div key={i} className="pop-in pointer-events-none mx-auto mt-2 flex max-w-[92%] items-center gap-2 rounded-full bg-white/95 py-1 pr-4 pl-2 shadow-soft">
-      <span className="grid size-8 place-items-center rounded-full bg-amber-100 text-lg" aria-hidden>
+    <div key={i} className="pop-in pointer-events-none mx-auto mt-2 flex max-w-[92%] items-center panel gap-2 rounded-full py-1 pr-4 pl-2">
+      <span className="grid size-8 place-items-center rounded-full bg-gold-light text-lg" aria-hidden>
         {icon}
       </span>
       <p className="text-sm font-bold short:text-xs">{text}</p>

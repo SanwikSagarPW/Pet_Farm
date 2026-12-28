@@ -4,11 +4,12 @@ import { geo, mergeStatic, toon } from './toon';
 /** Small canvas-drawn sprites for reactions (hearts, "?", sparkles). Created once, reused. */
 const textures = new Map<string, THREE.Texture>();
 
-function draw(key: string, paint: (ctx: CanvasRenderingContext2D) => void) {
+function draw(key: string, paint: (ctx: CanvasRenderingContext2D) => void, width = 128) {
   let t = textures.get(key);
   if (!t) {
     const c = document.createElement('canvas');
-    c.width = c.height = 128;
+    c.width = width;
+    c.height = 128;
     paint(c.getContext('2d')!);
     t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
@@ -77,6 +78,25 @@ export const sleepTexture = () =>
     ctx.fillStyle = '#7C8FE0';
     ctx.fillText('z', 64, 62);
   });
+
+/** A chunky comic word ("Nom!"), in the colours of the game's logo. Twice as wide as it is high. */
+export const wordTexture = (word: string) =>
+  draw(`word-${word}`, (ctx) => {
+    ctx.font = `900 ${word.length > 5 ? 54 : 76}px Nunito, Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.translate(128, 64);
+    ctx.rotate(-0.08);
+    for (const [colour, width] of [['#FFFFFF', 26], ['#5A2A10', 14]] as const) {
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = width;
+      ctx.strokeText(word, 0, 0);
+    }
+    ctx.fillStyle = '#FFC53D';
+    ctx.fillText(word, 0, 0);
+  }, 256);
+
 export function sprite(tex: THREE.Texture, size: number) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
   s.scale.setScalar(size);
@@ -93,7 +113,7 @@ export function makeBowl(radius: number, color = '#8DC9E8') {
   const outer = new THREE.Mesh(lathe, toon(color));
   const inner = new THREE.Mesh(geo.circle(), toon('#FFF5E6'));
   inner.rotation.x = -Math.PI / 2;
-  inner.position.y = 0.165;
+  inner.position.y = 0.2;
   inner.scale.setScalar(0.86);
   g.add(outer, inner);
   mergeStatic(g);

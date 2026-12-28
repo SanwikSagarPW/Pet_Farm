@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { Animal, Food, ModelRef, PetMood } from '../game/types';
 import { quality } from '../quality';
-import { FOOD_BUILDERS, genericFood } from './foods';
+import { makeEdible, type Edible } from './edible';
+import { FOOD_BUILDERS, genericFood, servedFood } from './foods';
 import { animatePet, PET_BUILDERS } from './pets';
 import { disposeObject, mergeStatic, polishObject } from './toon';
 
@@ -9,6 +10,8 @@ export interface PetModel {
   root: THREE.Object3D;
   height: number;
   mouthForward: number;
+  /** Where the mouth is right now, in world space. */
+  mouth(out: THREE.Vector3): THREE.Vector3;
   update(mood: PetMood, dt: number): void;
   /** Point the pet's head/eyes at a spot (pet-local coordinates), or null to stop looking. */
   setLook(target: THREE.Vector3 | null): void;
@@ -124,6 +127,7 @@ async function glbPet(model: ModelRef): Promise<PetModel> {
     root: wrapper,
     height,
     mouthForward: depth * 0.5,
+    mouth: (out) => wrapper.localToWorld(out.set(0, height * 0.6, depth * 0.5)),
     setLook() {},
     onEvent() {},
     update(mood, dt) {
@@ -166,6 +170,7 @@ export async function createPetModel(animal: Animal, small = false): Promise<Pet
     root: rig.root,
     height: rig.height,
     mouthForward: rig.mouthForward,
+    mouth: (out) => (rig.mouth ?? rig.jaw ?? rig.head).localToWorld(out.set(0, 0, 0.04)),
     update: (mood, dt) => animatePet(rig, mood, dt),
     setLook: (target) => {
       rig.anim.look = target ? (rig.anim.look ?? new THREE.Vector3()).copy(target) : null;
@@ -236,4 +241,16 @@ export async function createFoodModel(food: Food): Promise<THREE.Object3D> {
     }
   }
   return builtFood(food);
+}
+
+/** The food's colour under its skin, unless foods.json says so: a paler version of the outside. */
+const insideOf = (food: Food) => food.inside ?? `#${new THREE.Color(food.color).lerp(new THREE.Color('#FFF6DC'), 0.45).getHexString()}`;
+
+/** A food for the feeding stage, which can be bitten. */
+export const createEdibleFood = async (food: Food): Promise<Edible> => makeEdible(await createFoodModel(food), insideOf(food));
+
+/** The same food poured into the bowl, for foods that come in a tin, bag or dish. */
+export function createServedFood(food: Food): Edible | null {
+  const o = servedFood(food.model.procedural ?? '');
+  return o ? makeEdible(polishObject(o), food.color) : null;
 }

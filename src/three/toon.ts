@@ -198,6 +198,7 @@ function softGradient() {
     softRamp = new THREE.DataTexture(new Uint8Array(v.flatMap((x) => [x, x, x, 255])), v.length, 1, THREE.RGBAFormat);
     softRamp.minFilter = softRamp.magFilter = THREE.NearestFilter;
     softRamp.needsUpdate = true;
+    softRamp.userData.shared = true;
   }
   return softRamp;
 }

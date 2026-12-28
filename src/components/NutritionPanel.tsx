@@ -39,7 +39,7 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
       </div>
 
       {animal && rule && (
-        <div className="flex items-center gap-2 rounded-3xl bg-cream p-3">
+        <div className="flex items-center gap-2 rounded-3xl inset p-3">
           <ClassBadge cls={rule.class} />
           <span className="text-sm font-semibold">for {animal.name}</span>
         </div>
@@ -47,10 +47,10 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
 
       {powers.length > 0 && (
         <div>
-          <h4 className="mb-1.5 text-sm font-black tracking-wide text-bark-soft uppercase">Super powers</h4>
+          <h4 className="mb-1.5 text-sm font-black tracking-wide text-mist uppercase">Super powers</h4>
           <div className="flex flex-wrap gap-2">
             {powers.map((p) => (
-              <span key={p.key} className="rounded-3xl bg-sun/30 px-3 py-1.5 text-sm">
+              <span key={p.key} className="rounded-3xl bg-gold/20 px-3 py-1.5 text-sm">
                 <b className="font-display font-extrabold">{p.label}</b> · {p.kid}
               </span>
             ))}
@@ -63,42 +63,42 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
           const lv = level(m.key, v[m.key]);
           if (lv < 0) return null;
           return (
-            <div key={m.key} className="rounded-3xl bg-white p-2.5 ring-2 ring-cream-dark">
+            <div key={m.key} className="inset rounded-3xl p-2.5">
               <div className="flex items-center justify-between">
                 <span className="font-display font-extrabold">{m.label}</span>
                 <span className="flex gap-0.5" aria-label={LEVEL_WORD[lv]}>
                   {[1, 2, 3].map((i) => (
-                    <span key={i} className="size-3 rounded-full" style={{ background: i <= lv ? m.color : '#f0e4d2' }} />
+                    <span key={i} className="size-3 rounded-full" style={{ background: i <= lv ? m.color : '#5b548f' }} />
                   ))}
                 </span>
               </div>
-              <div className="text-xs text-bark-soft">{m.kid}</div>
+              <div className="text-xs text-mist">{m.kid}</div>
               <div className="text-xs font-bold">{LEVEL_WORD[lv]}</div>
             </div>
           );
         })}
       </div>
 
-      <button type="button" onClick={() => setGrownUps((g) => !g)} className="self-start text-sm font-bold text-bark-soft underline underline-offset-4">
+      <button type="button" onClick={() => setGrownUps((g) => !g)} className="self-start text-sm font-bold text-mist underline underline-offset-4">
         {grownUps ? 'Hide grown-up details' : 'For grown-ups: numbers & sources'}
       </button>
 
       {grownUps && (
-        <div className="rounded-3xl bg-white p-3 text-sm ring-2 ring-cream-dark">
+        <div className="inset rounded-3xl p-3 text-sm">
           <p className="mb-2 font-semibold">{food.fact}</p>
           <table className="w-full">
-            <caption className="mb-1 text-left text-xs text-bark-soft">Per 100 g · Serving: {food.serving.text}</caption>
+            <caption className="mb-1 text-left text-xs text-mist">Per 100 g · Serving: {food.serving.text}</caption>
             <tbody>
               {(Object.entries(v) as [NutrientKey, number][]).map(([k, val]) => (
-                <tr key={k} className="border-t border-cream-dark">
+                <tr key={k} className="border-t border-line/50">
                   <td className="py-1">{NUTRIENTS[k]?.label ?? k}</td>
                   <td className="py-1 text-right font-bold">{formatAmount(val, NUTRIENTS[k]?.unit ?? '')}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {food.nutrition.note && <p className="mt-2 text-xs text-bark-soft">{food.nutrition.note}</p>}
-          <p className="mt-2 text-xs text-bark-soft">
+          {food.nutrition.note && <p className="mt-2 text-xs text-mist">{food.nutrition.note}</p>}
+          <p className="mt-2 text-xs text-mist">
             Source:{' '}
             <a className="underline" href={src?.url} target="_blank" rel="noreferrer">
               {src?.title}
@@ -106,7 +106,7 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
             {food.nutrition.source.fdcId ? ` · FDC ID ${food.nutrition.source.fdcId}` : ''} – {food.nutrition.source.description}
           </p>
           {rule && (
-            <p className="mt-2 text-xs text-bark-soft">
+            <p className="mt-2 text-xs text-mist">
               Feeding rule for {animal!.species.toLowerCase()}: {rule.why}{' '}
               {rule.sources.map((s) => (
                 <a key={s} className="mr-1 underline" href={sources[s]?.url} target="_blank" rel="noreferrer">
@@ -115,7 +115,7 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
               ))}
             </p>
           )}
-          <p className="mt-2 text-xs italic text-bark-soft">{disclaimer}</p>
+          <p className="mt-2 text-xs italic text-mist">{disclaimer}</p>
         </div>
       )}
     </div>

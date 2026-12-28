@@ -16,6 +16,17 @@ function icon(name: string) {
   };
 }
 
+/** Extra icons in the same solid style, as SVG paths on a 24x24 grid. */
+function shape(d: string) {
+  return function ShapeIcon({ size = 24, className = '', style }: P) {
+    return (
+      <svg aria-hidden viewBox="0 0 24 24" width={size} height={size} fill="currentColor" className={`inline-block shrink-0 ${className}`} style={style}>
+        <path d={d} />
+      </svg>
+    );
+  };
+}
+
 const ArrowUp = icon('arrowUp');
 const StarIcon = icon('star');
 
@@ -39,4 +50,8 @@ export const Icon = {
     <ArrowUp {...p} style={{ transform: `rotate(${{ up: 0, right: 90, down: 180, left: 270 }[dir]}deg)`, ...style }} />
   ),
   Hand: icon('pointer'),
+  Home: shape('M11 2.6a1.6 1.6 0 0 1 2 0l8.4 7.2c.9.8.4 2.2-.8 2.2H20v7.5a1.5 1.5 0 0 1-1.500 1.500H15v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5H5.500A1.500 1.500 0 0 1 4 19.500V12h-.6c-1.200 0-1.700-1.400-.8-2.200Z'),
+  Trophy: shape('M7 3h10v2h3.500v3.500a4.500 4.500 0 0 1-4.300 4.500A5.500 5.500 0 0 1 13.200 15.400V18H16.500v3h-9v-3h3.300v-2.600A5.500 5.500 0 0 1 7.800 13 4.500 4.500 0 0 1 3.500 8.500V5H7Zm0 4H5.500v1.500A2.500 2.500 0 0 0 7 10.800Zm10 0v3.800a2.500 2.500 0 0 0 1.500-2.300V7Z'),
+  Cutlery: shape('M5 2h1.500v6H8V2h1.500v6H11V2h1v7.500a3 3 0 0 1-2.250 2.900V22h-2.500v-9.600A3 3 0 0 1 5 9.500ZM15 2c3 .5 4.500 3.500 4.500 7.500 0 2.200-.7 3.700-2 4.300V22H15Z'),
+  Play: shape('M6 4.200c0-1.500 1.600-2.400 2.900-1.600l11.700 7.800c1.200.8 1.200 2.500 0 3.300L8.900 21.500C7.600 22.200 6 21.300 6 19.800Z'),
 };

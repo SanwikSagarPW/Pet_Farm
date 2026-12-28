@@ -26,6 +26,7 @@ function pile(count: number, color: string, scale: [number, number, number], rad
     q.setFromEuler(e.set(r() * 3, r() * 3, r() * 3));
     m.compose(p, q, sc);
     inst.setMatrixAt(i, m);
+    inst.setColorAt(i, new THREE.Color().setScalar(0.78 + ((i * 7) % 10) * 0.035)); // no two grains are quite the same
   }
   return inst;
 }
@@ -216,3 +217,13 @@ export const FOOD_BUILDERS: Record<string, () => THREE.Object3D> = {
 export function genericFood(color: string) {
   return pivot([0, 0, 0], mesh(S(), color, [0, 0.12, 0], [0.13, 0.12, 0.13]), leaf('#5DAE5B', [0.03, 0.25, 0], [0, 0, -1], [0.025, 0.05, 0.012]));
 }
+
+/** What a tin, bag or dish of food looks like once it is poured into the pet's bowl. */
+const SERVED: Record<string, () => THREE.Object3D> = {
+  oats: () => pile(110, '#E8D3A9', [0.024, 0.01, 0.018], 0.2, 0.12, 5),
+  sunflower_seeds: () => pivot([0, 0, 0], pile(80, '#5E4F41', [0.018, 0.011, 0.032], 0.19, 0.11, 9), pile(80, '#EDE6D6', [0.0185, 0.004, 0.0322], 0.19, 0.11, 9)),
+  chick_feed: () => pile(130, '#C98B4E', [0.036, 0.026, 0.036], 0.2, 0.12, 13, geo.roundBox()),
+  cat_food: () => pile(90, '#B5714A', [0.026, 0.017, 0.022], 0.2, 0.13, 17),
+  dog_food: () => pile(80, '#9C5B33', [0.03, 0.02, 0.03], 0.2, 0.13, 19),
+};
+export const servedFood = (id: string) => SERVED[id]?.();

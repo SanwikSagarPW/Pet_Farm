@@ -12,9 +12,9 @@ export function StarRow({ earned, labels }: { earned: boolean[]; labels: string[
       {earned.map((on, i) => (
         <div key={i} className="flex w-24 flex-col items-center text-center">
           <div className="star-pop" style={{ animationDelay: `${350 + i * 380}ms` }}>
-            <Icon.Star size={64} filled={on} className={on ? '' : 'text-cream-dark'} />
+            <Icon.Star size={64} filled={on} className={on ? '' : 'text-line/60'} />
           </div>
-          <span className={`mt-1 text-xs font-bold ${on ? '' : 'text-bark-soft'}`}>{labels[i]}</span>
+          <span className={`mt-1 text-xs font-bold ${on ? '' : 'text-mist'}`}>{labels[i]}</span>
         </div>
       ))}
     </div>

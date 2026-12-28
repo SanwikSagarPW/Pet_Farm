@@ -7,7 +7,7 @@ import { crumbCloud, starBurst } from './particles';
  */
 export function createEffects() {
   const group = new THREE.Group();
-  const N = 14;
+  const N = 32;
   const crumbs = crumbCloud(N);
   const stars = starBurst(5);
   stars.uniforms.uSize.value = 0.12;
@@ -21,15 +21,16 @@ export function createEffects() {
   return {
     group,
     /** Burst of little food bits flying out of a bite. */
-    crumbs(at: THREE.Vector3, color: string, count = 8, power = 1) {
+    crumbs(at: THREE.Vector3, colors: string | string[], count = 8, power = 1) {
+      const mix = typeof colors === 'string' ? [colors] : colors;
       for (let i = 0; i < count; i++) {
         const idx = next;
         next = (next + 1) % N;
-        const life = 0.7 + Math.random() * 0.4;
+        const life = 0.9 + Math.random() * 0.7;
         start.setXYZW(idx, at.x, at.y, at.z, clock.value);
         speed.setXYZW(idx, (Math.random() - 0.5) * 0.9 * power, (0.5 + Math.random() * 0.7) * power, (Math.random() - 0.5) * 0.9 * power + 0.15 * power, life);
-        shape.setXY(idx, 0.018 + Math.random() * 0.02, Math.random() * 6);
-        col.set(color).offsetHSL(0, 0, (Math.random() - 0.5) * 0.15);
+        shape.setXY(idx, 0.014 + Math.random() ** 2 * 0.032, Math.random() * 6);
+        col.set(mix[i % mix.length]).offsetHSL(0, 0, (Math.random() - 0.5) * 0.15);
         crumbs.colors.setXYZ(idx, col.r, col.g, col.b);
         crumbsEnd = Math.max(crumbsEnd, clock.value + life);
       }

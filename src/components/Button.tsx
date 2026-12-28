@@ -1,19 +1,19 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { audio, type Sfx } from '../audio/AudioEngine';
 
-type Variant = 'primary' | 'secondary' | 'coral' | 'sky' | 'sun' | 'ghost';
+type Variant = 'primary' | 'secondary' | 'coral';
 
-// Kenney UI Pack colours (see index.css).
 const colour: Record<Variant, string> = {
-  primary: 'green',
-  secondary: 'grey',
-  coral: 'red',
-  sky: 'blue',
-  sun: 'yellow',
-  ghost: 'grey',
+  primary: '',
+  secondary: 'kbtn-navy',
+  coral: 'kbtn-red',
 };
 
-interface Props extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface BaseProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  children?: ReactNode;
+}
+
+interface Props extends BaseProps {
   variant?: Variant;
   size?: 'md' | 'lg';
   icon?: ReactNode;
@@ -24,7 +24,7 @@ export function Button({ variant = 'primary', size = 'lg', icon, sound = 'tap', 
   return (
     <button
       type="button"
-      className={`press kbtn kbtn-${colour[variant]} inline-flex items-center justify-center gap-2 font-black whitespace-nowrap ${size === 'lg' ? 'min-h-[4.5rem] px-7 text-2xl short:min-h-14 short:text-xl' : 'min-h-14 px-6 text-xl short:min-h-12 short:text-lg'} ${className}`}
+      className={`press kbtn ${colour[variant]} inline-flex items-center justify-center gap-2 font-black whitespace-nowrap ${size === 'lg' ? 'min-h-[4.25rem] px-7 text-2xl short:min-h-14 short:text-xl' : 'min-h-14 px-6 text-xl short:min-h-12 short:text-lg'} ${className}`}
       onClick={(e) => {
         if (sound) audio.play(sound);
         onClick?.(e);
@@ -37,13 +37,13 @@ export function Button({ variant = 'primary', size = 'lg', icon, sound = 'tap', 
   );
 }
 
-export function IconButton({ label, children, className = '', variant = 'secondary', onClick, ...rest }: Props & { label: string }) {
+export function IconButton({ label, children, className = '', onClick, ...rest }: BaseProps & { label: string }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
-      className={`press kround kround-${colour[variant]} grid size-14 shrink-0 short:size-12 place-items-center pb-1 ${className}`}
+      className={`press kicon grid size-13 shrink-0 place-items-center short:size-12 ${className}`}
       onClick={(e) => {
         audio.play('tap');
         onClick?.(e);

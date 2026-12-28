@@ -12,7 +12,7 @@ export function Thumb({ kind, id, color, className = '', alt }: { kind: 'food' |
   }, [kind, id]);
   return (
     <div ref={el} role="img" aria-label={alt} className={`pointer-events-none relative ${className}`}>
-      {!ready && <div className="absolute inset-[18%] animate-pulse rounded-full opacity-40" style={{ background: color ?? '#f6e6cc' }} />}
+      {!ready && <div className="absolute inset-[18%] animate-pulse rounded-full opacity-40" style={{ background: color ?? '#7f77bb' }} />}
     </div>
   );
 }

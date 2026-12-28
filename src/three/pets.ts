@@ -350,6 +350,7 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
   body.rotation.set(0, 0, 0);
   body.scale.set(1, 1, 1);
   head.rotation.set(0, 0, 0);
+  head.scale.set(1, 1, 1);
   r.legs.forEach((l) => l.rotation.set(0, 0, 0));
   r.wings.forEach((w) => w.rotation.set(0, 0, 0));
   r.ears.forEach((e) => e.rotation.set(...((e.userData.rest as [number, number, number]) ?? [0, 0, 0])));
@@ -552,9 +553,13 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
     case 'chew': {
       head.rotation.x = 0.05;
       body.rotation.z = Math.sin(mt * 3) * 0.03;
-      open = 0.2 + 0.2 * Math.abs(Math.sin(mt * (kind === 'rabbit' ? 16 : 10)));
+      const munch = Math.sin(mt * (kind === 'rabbit' ? 16 : 11));
+      open = 0.2 + 0.25 * Math.abs(munch);
+      // Full cheeks: the head gets wider and lower with every munch.
+      head.scale.set(1.05 + 0.035 * munch, 0.98 - 0.03 * munch, 1.02);
+      head.rotation.z = Math.sin(mt * 5.5) * 0.05;
       if (kind === 'dog' && r.jaw) r.jaw.rotation.y = Math.sin(mt * 10) * 0.06;
-      eyeY = Math.min(eyeY, 0.5);
+      eyeY = 0.14; // eyes happily shut
       wiggleNose(0.25, 30);
       wagTail(kind === 'dog' ? 14 : 8, kind === 'dog' ? 0.5 : 0.3);
       break;
@@ -564,7 +569,9 @@ export function animatePet(r: PetRig, mood: PetMood, dt: number) {
       head.rotation.x = -0.15;
       head.rotation.z = Math.sin(mt * 2.5) * 0.15;
       open = 0.3 + 0.2 * Math.sin(mt * 8);
-      body.scale.set(1 + 0.03 * Math.sin(mt * 3), 1 + 0.04 * Math.sin(mt * 3), 1);
+      // Gulp! A little squeeze travels down first.
+      const gulp = Math.exp(-((mt - 0.12) ** 2) / 0.004);
+      body.scale.set(1 + 0.03 * Math.sin(mt * 3) + 0.05 * gulp, 1 + 0.04 * Math.sin(mt * 3) - 0.06 * gulp, 1);
       r.ears.forEach((e) => (e.rotation.x -= 0.1));
       wagTail(10, 0.5);
       break;

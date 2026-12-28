@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { audio } from '../audio/AudioEngine';
+import { Backdrop } from '../components/Backdrop';
 import { Button } from '../components/Button';
 import { ClassBadge } from '../components/ClassBadge';
 import { Icon } from '../components/Icons';
@@ -39,21 +40,21 @@ export function ResultsScene() {
   const tried = [...new Map(round.attempts.map((a) => [a.foodId, a])).values()];
 
   return (
-    <div className="screen-in flex h-full flex-col overflow-y-auto sky-bg safe-top safe-bottom">
+    <div className="room h-full"><Backdrop home={animal.home} /><div className="screen-in no-scrollbar flex h-full flex-col overflow-y-auto safe-top safe-bottom">
       <div className="relative mx-auto h-[30vh] min-h-44 w-full max-w-md shrink-0">
         <PetPreview animal={animal} mood="happy" cheer className="absolute inset-0" />
       </div>
       <div className="mx-auto w-full max-w-md px-4">
         <div className="flex items-center justify-center gap-2">
-          <h1 className="text-center text-3xl leading-tight font-black">{message}</h1>
+          <h1 className="text-center text-3xl leading-tight font-black [text-shadow:0_3px_0_#2b2358,0_0_14px_#2b2358]">{message}</h1>
         </div>
 
-        <div className="mt-3 rounded-[2rem] bg-white p-4 shadow-soft">
+        <div className="mt-3 panel rounded-[1.75rem] p-4">
           <StarRow earned={earned} labels={['Fed a pet', 'Good food', 'Smart answer']} />
         </div>
 
         {tried.length > 0 && (
-          <section className="mt-3 rounded-[2rem] bg-white p-4 shadow-soft">
+          <section className="mt-3 panel rounded-[1.75rem] p-4">
             <h2 className="mb-2 text-lg font-black">Foods you tried</h2>
             <ul className="flex flex-col gap-2">
               {tried.map((a) => {
@@ -73,7 +74,7 @@ export function ResultsScene() {
         )}
 
         {facts.length > 0 && (
-          <section className="mt-3 rounded-[2rem] bg-white p-4 shadow-soft">
+          <section className="mt-3 panel rounded-[1.75rem] p-4">
             <h2 className="mb-2 text-lg font-black">You learned</h2>
             <ul className="flex flex-col gap-2">
               {facts.map((f) => (
@@ -88,7 +89,7 @@ export function ResultsScene() {
           </section>
         )}
 
-        <div className="mt-3 flex justify-center gap-4 text-sm font-bold text-bark-soft">
+        <div className="panel mx-auto mt-3 flex w-fit justify-center gap-4 rounded-full px-4 py-1.5 text-sm font-bold">
           <span className="flex items-center gap-1">
             <Icon.Star size={18} /> {progress.stars} total
           </span>
@@ -109,6 +110,6 @@ export function ResultsScene() {
           </Button>
         </div>
       </div>
-    </div>
+    </div></div>
   );
 }
