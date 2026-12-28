@@ -16,7 +16,7 @@ import { onFrame, ORDER } from '../frameLoop';
 import { perf, quality } from '../quality';
 import { screenRect, viewport } from '../utils/screenRect';
 import { picture } from './camera';
-import { pinchRatio, type P3 } from './gestures';
+import { dist, pinchGap, type P3 } from './gestures';
 import { fitFrame, HandMotion, turnWarp, type TurnHistory } from './motion';
 import { PERSON_SIZE, type Box, type Picture, type RawHand, type VisionInit, type VisionResult } from './visionCore';
 
@@ -31,7 +31,7 @@ export interface TrackedHand {
   seenAt: number;
   /** 21 landmarks in CSS pixels. They keep moving between camera checks, so read them every frame. */
   pts: { x: number; y: number }[];
-  /** Thumb–index distance divided by hand size (small = pinching). */
+  /** Thumb–index distance divided by palm length (small = pinching, see pinchGap). Not smoothed, so it doesn't lag. */
   pinch: number;
   /** Hand size in CSS pixels (wrist to middle knuckle). */
   size: number;
@@ -94,6 +94,8 @@ class Vision {
   readonly uvOffset = [0, 0];
   hands: TrackedHand[] = [];
   running = false;
+  /** Fingers may just have closed or opened: check again as soon as the device can, to be sure. */
+  hurry = false;
   /** Last frame cost in ms, measured inside the worker – for tuning. */
   readonly timings = { hands: 0, seg: 0 };
   /** Where the picture is on screen (CSS px). */
@@ -260,7 +262,7 @@ class Vision {
     const v = quality.vision;
     const slow = perf.visionSlowdown * (this.mainThread ? 2 : 1);
     const following = now - this.lostAt < 1200;
-    const handGap = Math.max((following ? v.handMs : v.idleMs) * slow, this.cost.hands * 1.4);
+    const handGap = Math.max(this.hurry ? 0 : (following ? v.handMs : v.idleMs) * slow, this.cost.hands * 1.4, 1);
     const segGap = Math.max((this.person.seen ? v.personMs : 500) * slow, this.cost.seg * 1.4);
     // How overdue each model is (1 = due now).
     const h = (now - this.lastRun.hands + EARLY) / handGap, s = this.segReady ? (now - this.lastRun.seg + EARLY) / segGap : 0;
@@ -388,7 +390,7 @@ class Vision {
   }
 
   stop() {
-    this.running = false;
+    this.running = this.hurry = false;
     this.unloadIn(180_000);
     this.stopLoop?.();
     this.stopLoop = null;
@@ -519,7 +521,10 @@ class Vision {
         r.p[i + 1] = cy + r.p[i + 1] * ch;
       }
       const px = ((r.p[0] + r.p[15] + r.p[27] + r.p[39] + r.p[51]) / 5) * sx, py = ((r.p[1] + r.p[16] + r.p[28] + r.p[40] + r.p[52]) / 5) * sy;
-      let best = -1, bestD = 140; // furthest a palm can jump between frames, in reference px
+      // Furthest a palm can jump between frames, in reference px. A lone hand that was missed for
+      // a moment (blurred by a fast move) may be further away: it is still the same hand.
+      const gone = free.length === 1 && raw.length === 1 ? (this.flight.at - free[0].tr.shot.at) / 1000 : 0;
+      let best = -1, bestD = 140 + Math.min(240, Math.max(0, gone - 0.05) * 800);
       free.forEach(({ tr, x, y }, k) => {
         const d = Math.hypot(x - px, y - py) + (r.score > 0.75 && tr.side && r.side && tr.side !== r.side ? 60 : 0);
         if (d < bestD) {
@@ -534,10 +539,8 @@ class Vision {
       tr.shot.copy(this.flight);
       if (r.score > 0.75) tr.side = r.side;
       const world = r.w.length === 63 && r.w.every(Number.isFinite) ? Array.from({ length: 21 }, (_, i) => ({ x: r.w[i * 3], y: r.w[i * 3 + 1], z: r.w[i * 3 + 2] })) : null;
-      // Pinch from the 3D hand (doesn't change when the hand tilts); 2D as a fallback.
-      const s = tr.motion.shape;
-      const d2 = (a: number, b: number) => Math.hypot(s[a * 2] - s[b * 2], s[a * 2 + 1] - s[b * 2 + 1]);
-      tr.shown = { id: tr.id, seenAt: now, pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0 })), pinch: world ? pinchRatio(world) : d2(4, 8) / Math.max(1e-3, d2(0, 9)), size: 0, world, side: tr.side };
+      const flat = Array.from({ length: 21 }, (_, i) => ({ x: r.p[i * 3] * sx, y: r.p[i * 3 + 1] * sy }));
+      tr.shown = { id: tr.id, seenAt: now, pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0 })), pinch: world ? pinchGap(flat, world) : dist(flat[4], flat[8]) / Math.max(1e-3, dist(flat[0], flat[9])), size: 0, world, side: tr.side };
       next.push(tr);
     }
     this.tracks = next;

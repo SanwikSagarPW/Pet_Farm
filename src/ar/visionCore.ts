@@ -60,10 +60,18 @@ export function createVisionCore() {
     for (const wasm of m.wasm) {
       try {
         const fileset = await FilesetResolver.forVisionTasks(wasm);
+        // The first run builds the GPU programs, which can take seconds. Do it on an empty picture now, while
+        // the game still says it is getting ready, so hands work from the first real picture.
         const makeHands = (delegate: 'GPU' | 'CPU') =>
-          HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.handModel, delegate }, runningMode: 'VIDEO', numHands: m.hands, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+          HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.handModel, delegate }, runningMode: 'VIDEO', numHands: m.hands, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 }).then((x) => {
+            x.detectForVideo(new ImageData(256, 256), nextTs());
+            return x;
+          });
         const makeSeg = (delegate: 'GPU' | 'CPU') =>
-          ImageSegmenter.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.segModel, delegate }, runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false });
+          ImageSegmenter.createFromOptions(fileset, { baseOptions: { modelAssetPath: m.segModel, delegate }, runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false }).then((x) => {
+            x.segmentForVideo(new ImageData(PERSON_SIZE, PERSON_SIZE), nextTs()).close();
+            return x;
+          });
         // GPU where possible; each model falls back to the CPU on its own.
         if (m.hands) hl = await makeHands('GPU').then((x) => ((delegates = 'hands:GPU'), x)).catch(() => makeHands('CPU').then((x) => ((delegates = 'hands:CPU'), x)));
         if (m.segment)

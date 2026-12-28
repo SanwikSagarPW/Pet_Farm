@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyHand, PinchLatch, pinchRatio, reachEdge, type P3 } from './gestures';
+import { classifyHand, PINCH, pinchGap, PinchLatch, reachEdge, type P3 } from './gestures';
 
 /** Synthetic upright hand (wrist at the bottom), in px. */
 function hand(fingers: [boolean, boolean, boolean, boolean], thumb: 'tucked' | 'out' | 'up') {
@@ -45,8 +45,45 @@ describe('mobile hand controls', () => {
     const latch = new PinchLatch();
     const sample = (gap: number) => latch.sample(gap, false);
     expect([latch.sample(0.1, true), latch.sample(0.1, true)]).toEqual([false, false]);
-    expect([0.1, 0.7, 0.2, 0.18].map(sample)).toEqual([false, false, false, true]);
-    expect([0.8, 0.6, 0.75, 0.8].map(sample)).toEqual([true, true, true, false]);
+    expect([0.7, 0.7, 0.1, 0.7, 0.2, 0.18].map(sample)).toEqual([false, false, false, false, false, true]);
+    // Two blurred samples during a fast move don't drop the food.
+    expect([0.5, 0.64, 0.4, 0.5, 0.6, 0.6].map(sample)).toEqual([true, true, true, true, true, false]);
+  });
+
+  it('does not let a relaxed hand grab, but still lets it pinch', () => {
+    const latch = new PinchLatch();
+    const sample = (gap: number) => latch.sample(gap, false);
+    expect([0.28, 0.32, 0.27, 0.29, 0.26, 0.28].some(sample)).toBe(false);
+    expect([0.13, 0.13].map(sample)).toEqual([false, true]);
+  });
+
+  it('still grabs when an open hand is lost for a moment while closing, but not after a long time', () => {
+    for (const long of [false, true]) {
+      const latch = new PinchLatch();
+      [0.7, 0.7].forEach((g) => latch.sample(g, false));
+      latch.cancel();
+      if (long) latch.forget();
+      latch.sample(0.1, false);
+      expect(latch.sample(0.1, false)).toBe(!long);
+    }
+  });
+
+  it('accepts a hand first seen pinching once it clearly keeps holding', () => {
+    const latch = new PinchLatch();
+    const seen = Array.from({ length: 15 }, (_, i) => latch.sample(i === 4 ? 0.3 : 0.17, false));
+    expect(seen.slice(0, 8)).not.toContain(true);
+    expect(seen.at(-1)).toBe(true);
+  });
+
+  it('lets go when the hand opens flat or folds away with the thumb out', () => {
+    for (const [gap, curled] of [[0.6, false], [0.8, true]] as const) {
+      const latch = new PinchLatch();
+      [0.6, 0.6, 0.1, 0.1].forEach((g) => latch.sample(g, false));
+      expect(latch.closed).toBe(true);
+      latch.sample(gap, curled);
+      latch.sample(gap, curled);
+      expect(latch.sample(gap, curled)).toBe(false);
+    }
   });
 
   it('keeps the middle aligned and reaches the basket before fingertips leave the frame', () => {
@@ -61,9 +98,9 @@ describe('mobile hand controls', () => {
   it('does not grab again after losing tracking until fingers open', () => {
     const latch = new PinchLatch();
     const sample = (gap: number) => latch.sample(gap, false);
-    expect([0.1, 0.1].map(sample)).toEqual([false, true]);
+    expect([0.8, 0.8, 0.1, 0.1].map(sample)).toEqual([false, false, false, true]);
     latch.cancel();
-    expect([0.1, 0.1, 0.8, 0.1, 0.1].map(sample)).toEqual([false, false, false, false, true]);
+    expect([0.1, 0.1, 0.8, 0.8, 0.1, 0.1].map(sample)).toEqual([false, false, false, false, false, true]);
   });
 });
 
@@ -104,13 +141,28 @@ describe('classifyHand with 3D landmarks', () => {
     }
   });
 
-  it('measures pinch in 3D so tilting the hand does not change it', () => {
+  it('does not call a relaxed, half-closed hand a fist', () => {
+    const w = hand3d([false, false, false, false], 'tucked');
+    for (const tip of [8, 12, 16, 20]) w[tip] = { ...w[tip], y: 0.1, z: 0.05 };
+    expect(classifyHand(flat(w), 90, w)).toBe('none');
+  });
+
+  it('measures the same pinch at any tilt, even when the model guesses the depth wrong', () => {
     const w = hand3d([true, true, true, true], 'out');
-    w[4] = { ...w[8], z: w[8].z + 0.01 };
+    w[4] = { ...w[8], z: w[8].z + 0.03 };
     const tilted = hand3d([true, true, true, true], 'out', 1.1);
-    tilted[4] = { ...tilted[8], z: tilted[8].z + 0.01 };
-    expect(pinchRatio(w)).toBeLessThan(0.24);
-    expect(Math.abs(pinchRatio(w) - pinchRatio(tilted))).toBeLessThan(0.05);
-    expect(pinchRatio(hand3d([true, true, true, true], 'out'))).toBeGreaterThan(0.5);
+    tilted[4] = { ...tilted[8], z: tilted[8].z + 0.03 };
+    expect(pinchGap(flat(w), w)).toBeLessThan(0.1);
+    expect(pinchGap(flat(tilted), tilted)).toBeLessThan(0.1);
+    for (const tilt of [0, 1.1]) {
+      const open = hand3d([true, true, true, true], 'out', tilt);
+      expect(pinchGap(flat(open), open)).toBeGreaterThan(PINCH.open);
+    }
+  });
+
+  it('is not fooled by fingers that are open towards the camera', () => {
+    const w = hand3d([true, true, true, true], 'out');
+    w[4] = { ...w[8], z: w[8].z + 0.07 };
+    expect(pinchGap(flat(w), w)).toBeGreaterThan(PINCH.close);
   });
 });

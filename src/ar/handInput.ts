@@ -8,7 +8,7 @@
  *    recognised from the 21 landmarks and published in `handState` / 'ar-gesture' events,
  *    so the pet can hop onto an open palm, follow a pointing finger, do tricks, nap, etc.
  */
-import { classifyHand, dist, fingerBend, PinchLatch, reachEdge, type HandShape } from './gestures';
+import { classifyHand, dist, fingerBend, PINCH, PinchLatch, reachEdge, type HandShape } from './gestures';
 import { onFrame, ORDER } from '../frameLoop';
 import { viewport } from '../utils/screenRect';
 import { vision, type TrackedHand } from './vision';
@@ -89,6 +89,8 @@ export function startHandInput() {
   // Shape recognition is debounced: a new shape must be seen for a few frames in a row.
   let candidate: HandShape = 'none';
   let candidateFor = 0;
+  let missed = false;
+  let lostAt = -Infinity;
   let firedShape: HandShape = 'none';
   const palmPrev = { x: NaN, y: NaN };
   // Wave: count left/right direction changes of an open hand.
@@ -100,9 +102,11 @@ export function startHandInput() {
 
   const cancel = () => {
     if (downEl) fire('pointercancel', cx, cy, downEl);
+    if (active) lostAt = performance.now();
     downEl = null;
     active = undefined;
     latch.cancel();
+    vision.hurry = false;
     highlight(null);
     near.el = null;
     handCursor.visible = handCursor.pinching = handState.present = false;
@@ -159,6 +163,7 @@ export function startHandInput() {
     h ??= hands.reduce<TrackedHand | undefined>((best, hand) => !best || hand.size > best.size ? hand : best, undefined);
     if (!h) return;
     if (h === active) return glide(h);
+    if (!active && now - lostAt > 1500) latch.forget();
     const dt = active ? Math.min(0.3, Math.max(0.001, (h.seenAt - active.seenAt) / 1000)) : 0.033;
     active = h;
     wave.cooldown -= dt;
@@ -182,14 +187,15 @@ export function startHandInput() {
       cancel();
       return;
     }
-    const indexCurled = h.world ? fingerBend(h.world, 0) > 2.6 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
+    const indexCurled = h.world ? fingerBend(h.world, 0) > 2.1 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
     const wasClosed = latch.closed;
     const pinching = latch.sample(h.pinch, indexCurled);
+    vision.hurry = latch.pending;
     // Opening fingers move the midpoint. Drop at the last held position, not the spread fingertips.
     if (!wasClosed || (pinching && !latch.pending)) steer(tx, ty);
     handCursor.visible = true;
     handCursor.tips = [h.pts[4], h.pts[8]];
-    handCursor.closeness = Math.max(0, Math.min(1, (0.85 - h.pinch) / 0.3));
+    handCursor.closeness = Math.max(0, Math.min(1, (PINCH.close + 0.3 - h.pinch) / 0.3));
 
     let target = wasClosed && pinching ? null : targetAt(cx, cy);
     if (target?.matches('[data-food]')) near = { el: target, t: now, x: cx, y: cy };
@@ -201,7 +207,9 @@ export function startHandInput() {
       downEl = fire('pointerdown', cx, cy, target);
     } else if (wasClosed && !pinching) {
       fire('pointerup', cx, cy, downEl);
-      if (downEl && target === downEl && moved < 36 && now - downAt.t < 1000 && !downEl.hasAttribute('data-food')) fire('click', cx, cy, downEl);
+      // Children hold on for long and wobble: like a finger, letting go on the same button presses it.
+      const press = downEl?.matches('button') || (moved < 36 && now - downAt.t < 1000);
+      if (downEl && target === downEl && press && !downEl.hasAttribute('data-food')) fire('click', cx, cy, downEl);
       downEl = null;
     } else if (pinching) drag();
 
@@ -221,13 +229,20 @@ export function startHandInput() {
     handState.speed += (speed - handState.speed) * 0.35;
     handState.still = handState.speed < 0.9 ? handState.still + dt : 0;
 
-    const raw: HandShape = pinching ? 'pinch' : hover || latch.pending ? 'none' : classifyHand(h.pts, size, h.world);
-    if (raw === candidate) candidateFor += dt;
+    let raw: HandShape = pinching ? 'pinch' : latch.pending ? 'none' : classifyHand(h.pts, size, h.world);
+    // Over a card or button a hand is choosing something, unless it clearly shows a trick.
+    if (hover && raw !== 'peace' && raw !== 'thumbsUp') raw = 'none';
+    // Thumb and index together with the other fingers up is a pinch, not a flat hand to hop on.
+    if (raw === 'open' && h.pinch < PINCH.close) raw = 'none';
+    // One unreadable picture (blur, a finger hidden for a moment) doesn't start the count again.
+    const skip = raw === 'none' && candidate !== 'none' && !missed && !hover;
+    missed = skip;
+    if (raw === candidate || skip) candidateFor += dt;
     else {
       candidate = raw;
       candidateFor = 0;
     }
-    if ((candidateFor > 0.12 || pinching || hover) && candidate !== handState.shape) {
+    if ((candidateFor > 0.12 || pinching || (hover && raw === 'none')) && candidate !== handState.shape) {
       handState.shape = candidate;
       handState.held = 0;
     }
@@ -240,8 +255,10 @@ export function startHandInput() {
     }
     if (s !== 'thumbsUp' && s !== 'peace' && s !== 'fist') firedShape = s;
 
-    // Wave: an open hand swinging left-right at least three times.
-    if (s === 'open' && Math.abs(vx) > size * 0.01) {
+    // Wave: an open hand swinging left-right at least three times. A fast swing blurs the picture, so
+    // moments where the shape can't be read don't count against it.
+    const waving = (s === 'open' || s === 'none') && (raw === 'open' || raw === 'none');
+    if (waving && (s === 'open' || wave.flips.length) && Math.abs(vx) > size * 0.01) {
       const dir = Math.sign(vx);
       if (wave.dir === 0) {
         wave.dir = dir;
@@ -253,7 +270,7 @@ export function startHandInput() {
       }
     }
     while (wave.flips.length && now - wave.flips[0] > 1600) wave.flips.shift();
-    if (s !== 'open' || raw !== 'open') wave.flips.length = wave.dir = 0;
+    if (!waving) wave.flips.length = wave.dir = 0;
     if (wave.flips.length >= 3 && wave.cooldown <= 0) {
       wave.flips.length = 0;
       wave.cooldown = 2.5;

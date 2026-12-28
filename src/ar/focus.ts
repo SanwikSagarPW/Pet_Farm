@@ -15,6 +15,9 @@ export interface Point {
 const CENTRE: Point = { x: 0.5, y: 0.5 };
 /** The chip looks at an area 1/8 of the picture wide: smaller moves than this stay inside it. */
 const MOVED = 0.1;
+/** Refocusing blurs the picture for a moment, which would lose a moving hand: wait until it has stayed this close, this long (ms). */
+const RESTING = 0.04;
+const REST = 400;
 /** Lenses need about this long to settle. Asking more often makes them hunt back and forth. */
 const SETTLE = 700;
 /** Tracking drops out briefly all the time: only then give focus back to the whole scene. */
@@ -40,12 +43,18 @@ export class FocusAim {
   private aimed: Point | null = null;
   private at = -Infinity;
   private seen = -Infinity;
+  private rest: Point = CENTRE;
+  private restAt = -Infinity;
 
   /** `hand` is where the hand is now (null = not in view). Returns where to focus, or null for no change. */
   next(hand: Point | null, now: number): Point | null {
     if (hand) {
       this.seen = now;
-      if (this.aimed && (now - this.at < SETTLE || Math.hypot(hand.x - this.aimed.x, hand.y - this.aimed.y) < MOVED)) return null;
+      if (Math.hypot(hand.x - this.rest.x, hand.y - this.rest.y) > RESTING) {
+        this.rest = { x: hand.x, y: hand.y };
+        this.restAt = now;
+      }
+      if (this.aimed && (now - this.restAt < REST || now - this.at < SETTLE || Math.hypot(hand.x - this.aimed.x, hand.y - this.aimed.y) < MOVED)) return null;
       this.at = now;
       return (this.aimed = { x: hand.x, y: hand.y });
     }

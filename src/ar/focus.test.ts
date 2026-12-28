@@ -29,13 +29,15 @@ describe('sensorPoint', () => {
 });
 
 describe('FocusAim', () => {
-  it('focuses at once on a new hand, then only after a real move and a settled lens', () => {
+  it('focuses at once on a new hand, then only after a real move, once the hand rests and the lens is settled', () => {
     const aim = new FocusAim();
     expect(aim.next(null, 0)).toBeNull();
     expect(aim.next({ x: 0.3, y: 0.7 }, 10)).toEqual({ x: 0.3, y: 0.7 });
     expect(aim.next({ x: 0.6, y: 0.7 }, 200)).toBeNull();
     expect(aim.next({ x: 0.33, y: 0.7 }, 2000)).toBeNull();
-    expect(aim.next({ x: 0.6, y: 0.7 }, 2100)).toEqual({ x: 0.6, y: 0.7 });
+    expect(aim.next({ x: 0.5, y: 0.7 }, 2100)).toBeNull();
+    expect(aim.next({ x: 0.6, y: 0.7 }, 2300)).toBeNull();
+    expect(aim.next({ x: 0.61, y: 0.7 }, 2750)).toEqual({ x: 0.61, y: 0.7 });
   });
 
   it('keeps focus through a short tracking drop, then goes back to the middle once', () => {

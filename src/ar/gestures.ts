@@ -1,7 +1,8 @@
 /**
  * Pure hand-shape recognition from the 21 hand landmarks (no DOM, easy to test).
- * With 3D world landmarks (metres) it measures how much each finger bends at its joints,
+ * With 3D world landmarks (metres) it measures how far each fingertip reaches from the wrist,
  * which works at any hand angle or tilt. Without them it falls back to 2D distances.
+ * The limits were measured by running the hand model on about 1000 labelled photos (HaGRID).
  */
 export type HandShape = 'none' | 'open' | 'point' | 'fist' | 'thumbsUp' | 'peace' | 'pinch';
 
@@ -36,25 +37,77 @@ export function pinchRatio(w: P3[]) {
   return dist3(w[4], w[8]) / Math.max(1e-4, dist3(w[0], w[9]));
 }
 
-// Require two different camera samples, not two renders of a single detection.
+/**
+ * Thumb–index gap relative to the palm length: about 0.13 when the tips touch, 0.35 for a relaxed hand, 0.6+ for a flat one.
+ * The picture shows touching fingertips far more reliably than the model's guess of their depth, so it is measured
+ * there and scaled by the 3D hand (tilting the hand doesn't change it). The 3D gap only steps in when it is clearly
+ * wide: fingers opened towards or away from the camera look closed in the picture.
+ */
+export function pinchGap(pts: P[], w: P3[]) {
+  let px = 0, py = 0, wx = 0, wy = 0;
+  for (let i = 0; i < 21; i++) {
+    px += pts[i].x / 21;
+    py += pts[i].y / 21;
+    wx += w[i].x / 21;
+    wy += w[i].y / 21;
+  }
+  let seen = 0, real = 0;
+  for (let i = 0; i < 21; i++) {
+    seen += (pts[i].x - px) ** 2 + (pts[i].y - py) ** 2;
+    real += (w[i].x - wx) ** 2 + (w[i].y - wy) ** 2;
+  }
+  const pxPerMetre = Math.sqrt(seen / Math.max(1e-9, real));
+  const flat = dist(pts[4], pts[8]) / Math.max(1e-6, pxPerMetre * dist3(w[0], w[9]));
+  return Math.max(flat, pinchRatio(w) - 0.4);
+}
+
+export const PINCH = { close: 0.3, open: 0.45 };
+
+/**
+ * Turns the gap into "holding" / "not holding". Grabbing takes two camera samples in a row; letting go takes
+ * three, because a fast move blurs the fingers for a moment and must not drop the food. The fingers must also really move together: a relaxed hand rests
+ * with thumb and index close, and must not grab things by itself. A hand that was first seen already
+ * pinching has to keep its fingertips together for about half a second instead.
+ */
 export class PinchLatch {
   closed = false;
-  pending = false;
-  private waitForOpen = false;
+  /** Samples in a row that disagree with `closed`. */
+  private votes = 0;
+  /** Widest gap seen (twice in a row) since the last pinch or since the hand appeared. */
+  private widest = -Infinity;
+  private last = -Infinity;
+  private touching = 0;
 
-  cancel() {
-    if (this.closed) this.waitForOpen = true;
-    this.closed = this.pending = false;
+  /** The fingers may just have closed or opened, but it isn't certain yet. */
+  get pending() {
+    return this.votes > 0;
   }
 
-  sample(ratio: number, curled: boolean) {
-    const open = ratio > 0.68 && !curled;
-    if (open) this.waitForOpen = false;
-    const change = this.closed ? open : ratio < 0.55 && !curled && !this.waitForOpen;
-    if (change && this.pending) {
+  /** The hand is out of sight. If it was open it may come back pinched: closing fingers are easily lost for a moment. */
+  cancel() {
+    if (this.closed) this.widest = -Infinity;
+    this.closed = false;
+    this.votes = this.touching = 0;
+    this.last = -Infinity;
+  }
+
+  /** It was gone for too long: start afresh. */
+  forget() {
+    this.cancel();
+    this.widest = -Infinity;
+  }
+
+  sample(gap: number, curled: boolean) {
+    if (!this.closed) this.widest = Math.max(this.widest, Math.min(this.last, gap));
+    this.last = gap;
+    this.touching = gap < 0.25 && !curled ? this.touching + 1 : Math.max(0, this.touching - 2);
+    const change = this.closed ? gap > (curled ? 0.6 : PINCH.open) : gap < PINCH.close && !curled && (this.widest - gap > 0.1 || this.touching > 8);
+    this.votes = change ? this.votes + 1 : 0;
+    if (this.votes >= (this.closed ? 3 : 2)) {
       this.closed = !this.closed;
-      this.pending = false;
-    } else this.pending = change;
+      this.votes = 0;
+      this.widest = -Infinity;
+    }
     return this.closed;
   }
 }
@@ -69,9 +122,13 @@ export function reachEdge(value: number, length: number, margin: number) {
 export function classifyHand(pts: P[], size: number, world?: P3[] | null): Exclude<HandShape, 'pinch'> {
   let ext: boolean[];
   let thumbOut: boolean;
+  let tight = true;
   if (world && world.length === 21) {
-    // Straight under ~55° of total bend; anything else counts as folded.
-    ext = [0, 1, 2, 3].map((f) => fingerBend(world, f) < 0.95);
+    // Fingertip distance from the wrist, in knuckle distances: 1.45+ when straight, under 1 in a fist.
+    const reach = FINGERS.map(([knuckle, , , tip]) => dist3(world[tip], world[0]) / Math.max(1e-4, dist3(world[knuckle], world[0])));
+    ext = reach.map((r) => r > 1.4);
+    // A relaxed, half-closed hand is not a fist.
+    tight = reach.every((r) => r < 1.05);
     const palm = dist3(world[0], world[9]);
     thumbOut = dist3(world[4], world[5]) > palm * 0.55 && angle(world[2], world[3], world[4]) < 0.7;
   } else {
@@ -86,5 +143,5 @@ export function classifyHand(pts: P[], size: number, world?: P3[] | null): Exclu
   if (index && middle && !ring && !pinky && dist(pts[8], pts[12]) > size * 0.16) return 'peace';
   if (index && !middle && !ring && !pinky) return 'point';
   if (fingers === 0 && thumbOut && pts[4].y < pts[5].y - size * 0.25) return 'thumbsUp';
-  return fingers === 0 ? 'fist' : 'none';
+  return fingers === 0 && tight ? 'fist' : 'none';
 }
