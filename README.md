@@ -59,6 +59,9 @@ Pages serves those files directly; it does not compile the TypeScript. Do not ed
 | **Floor AR** | iPhone/iPad Safari and any phone with motion sensors | Point at the floor or a table and place the pet. Uses the gyroscope, so the pet stays put when you turn the phone; walking around is not tracked (iOS gives web pages no surface detection). Choose **Floor** or **Table** for the right size. |
 | **Camera Play** | Any device with a camera | Pet shown over the camera picture, moved with buttons. Clearly labelled as not world-tracked. |
 
+Phones start in Floor AR, even when they have Real AR: Chrome gives Real AR a fixed focus that web pages can't change,
+so hands close to the camera are blurry there. Real AR is used when Floor AR isn't available. The order is set in `src/ar/capabilities.ts`.
+
 The game picks only modes the device supports and falls back automatically (e.g. no motion
 sensors → Camera Play). In every AR mode the pet gets its own **pet area**: grass patch, fence,
 home, water dish, hay/seeds, bushes and flowers.
@@ -148,7 +151,7 @@ targets (`vite.config.ts`). Tested end-to-end in Chromium (Edge), Firefox and We
 - Browsers without WebGL 2 get a friendly “please update your browser” screen instead of a crash.
 - If the phone drops the 3D canvas (common when switching apps on iOS), it rebuilds automatically.
 - Sound unlocks on the first tap on every browser, including older iOS.
-- The game is AR-only: the best mode for the device is picked and started automatically (WebXR, then Floor AR, then Camera Play); devices with no camera see an explanation instead.
+- The game is AR-only: the best mode for the device is picked and started automatically (Floor AR, then WebXR, then Camera Play); devices with no camera see an explanation instead.
 
 ## Pet animations
 
@@ -200,6 +203,8 @@ All vision runs on the device using MediaPipe (Apache-2.0): a selfie segmenter a
 ## Camera
 
 `src/ar/camera.ts` asks for a size the camera chip delivers directly (`resizeMode: 'none'`), so the browser doesn't rescale frames on the processor, and leaves focus, exposure and white balance on automatic. It reopens the camera if another app took it away. `picture` says which camera picture is on screen and when it was taken.
+
+**Hand focus** (`src/ar/focus.ts`): in Floor AR and Camera Play on Android Chrome, the chip's continuous autofocus (and exposure) is pointed at the palm. It is only told again after a real move, so the lens doesn't hunt, and goes back to the middle 2.5 seconds after the hand is gone. If the browser picked a back lens that can't focus, the main back camera is opened instead. iPhones and Firefox don't let web pages choose a focus spot and keep their own autofocus; in Real AR, ARCore controls the camera.
 
 Every phone needs a different time from sensor to screen. In Floor AR `src/ar/delay.ts` measures it from the first few turns of the phone, by matching how the picture shifts with what the motion sensors said. The pet is then drawn where the phone pointed when the picture was taken, so it sticks to the floor.
 

@@ -45,16 +45,47 @@ function watchPicture(video: HTMLVideoElement) {
  * directly, otherwise the browser may rescale every frame on the processor.
  */
 async function openCamera() {
-  const { width, height } = quality.camera;
-  const video: MediaTrackConstraints & { resizeMode?: ConstrainDOMString } = { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30, max: 30 }, resizeMode: { ideal: 'none' } };
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+  const stream = await requestCamera(mainLens ? { deviceId: { exact: mainLens } } : { facingMode: { ideal: 'environment' } }).catch((e) => {
+    if (!mainLens) throw e;
+    mainLens = '';
+    return requestCamera({ facingMode: { ideal: 'environment' } });
+  });
   const track = stream.getVideoTracks()[0];
+  const modes = automatic(track);
+  if (Object.keys(modes).length) await track.applyConstraints({ advanced: [modes as MediaTrackConstraintSet] }).catch(() => undefined);
+  return stream;
+}
+
+function requestCamera(which: MediaTrackConstraints) {
+  const { width, height } = quality.camera;
+  const video: MediaTrackConstraints & { resizeMode?: ConstrainDOMString } = { ...which, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30, max: 30 }, resizeMode: { ideal: 'none' } };
+  return navigator.mediaDevices.getUserMedia({ audio: false, video });
+}
+
+/** Everything this camera can keep right by itself. Always sent together: each request replaces the one before. */
+export function automatic(track: MediaStreamTrack) {
   const can = (track.getCapabilities?.() ?? {}) as Record<string, unknown>;
+  const modes: Record<string, string> = {};
   for (const mode of ['focusMode', 'exposureMode', 'whiteBalanceMode']) {
     const options = can[mode];
-    if (Array.isArray(options) && options.includes('continuous')) await track.applyConstraints({ advanced: [{ [mode]: 'continuous' } as MediaTrackConstraintSet] }).catch(() => undefined);
+    if (Array.isArray(options) && options.includes('continuous')) modes[mode] = 'continuous';
   }
-  return stream;
+  return modes;
+}
+
+/** The main back camera, once we know the browser's own choice was a lens that can't focus. */
+let mainLens = '';
+
+/**
+ * Some Android phones hand out their wide-angle lens, which can't focus and leaves a near hand blurry.
+ * Returns the main back camera (the lowest number) when that is a different one, else null.
+ */
+async function betterLens(track: MediaStreamTrack) {
+  const { focusMode } = (track.getCapabilities?.() ?? {}) as { focusMode?: string[] };
+  if (mainLens || !focusMode?.length || focusMode.includes('continuous')) return null;
+  const number = (d: MediaDeviceInfo) => Number(/^camera2? (\d+), facing back/.exec(d.label)?.[1] ?? NaN);
+  const back = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput' && !Number.isNaN(number(d))).sort((a, b) => number(a) - number(b));
+  return back.length && back[0].deviceId !== track.getSettings().deviceId ? back[0].deviceId : null;
 }
 
 async function attach(video: HTMLVideoElement, stream: MediaStream) {
@@ -70,6 +101,14 @@ async function attach(video: HTMLVideoElement, stream: MediaStream) {
 export async function startCamera(video: HTMLVideoElement): Promise<void> {
   stopCamera(video);
   await attach(video, await openCamera());
+  const first = video.srcObject as MediaStream;
+  const lens = await betterLens(first.getVideoTracks()[0]).catch(() => null);
+  if (lens && video.srcObject === first) {
+    // Phones open one back camera at a time.
+    first.getTracks().forEach((t) => t.stop());
+    mainLens = lens;
+    await attach(video, await openCamera());
+  }
   const unwatch = watchPicture(video);
   // Phones take the camera away for calls and other apps: get it back when the game is visible again.
   let reopening = false;

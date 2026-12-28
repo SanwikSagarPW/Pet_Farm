@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type * as THREE from 'three';
 import { useAR } from '../ar/arStore';
 import { cameraErrorMessage, startCamera, stopCamera } from '../ar/camera';
+import { startHandFocus } from '../ar/focus';
 import { detectAR, MODE_INFO, type ARMode, type ARSupport } from '../ar/capabilities';
 import { requestOrientationPermission, startOrientation, waitForOrientation, type OrientationTracker } from '../ar/orientation';
 import { startHandInput } from '../ar/handInput';
@@ -162,7 +163,13 @@ export function FeedingScene() {
             .then(() => {
               if (!useAR.getState().mode) return vision.stop();
               stopHands.current?.();
-              stopHands.current = startHandInput();
+              const stopInput = startHandInput();
+              // In full AR the phone's AR system owns the camera and its focus.
+              const stopFocus = mode === 'webxr' ? null : startHandFocus(video.current!);
+              stopHands.current = () => {
+                stopInput();
+                stopFocus?.();
+              };
               setHandsOn(true);
             })
             .catch((e) => {

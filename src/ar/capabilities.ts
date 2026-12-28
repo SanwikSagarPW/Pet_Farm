@@ -45,8 +45,9 @@ export function detectAR(): Promise<ARSupport> {
     }
     const surface = camera && likelyHasMotionSensors();
     const modes: ARMode[] = [];
-    if (webxr) modes.push('webxr');
+    // Floor AR first: Chrome runs WebXR with a fixed focus that pages can't change, so near hands are blurry there.
     if (surface) modes.push('surface');
+    if (webxr) modes.push('webxr');
     if (camera) modes.push('camera');
     const DOE = typeof window !== 'undefined' ? (window.DeviceOrientationEvent as { requestPermission?: unknown } | undefined) : undefined;
     const needsGesture = modes[0] === 'webxr' || (modes[0] === 'surface' && typeof DOE?.requestPermission === 'function');
