@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyHand, HandCheck, PINCH, pinchGap, PinchLatch, reachEdge, ShapeVote, type P3 } from './gestures';
+import { classifyHand, fingerRadius, HandCheck, PINCH, pinchGap, PinchLatch, reachEdge, ShapeVote, type P3 } from './gestures';
 
 /** Synthetic upright hand (wrist at the bottom), in px. */
 function hand(fingers: [boolean, boolean, boolean, boolean], thumb: 'tucked' | 'out' | 'up') {
@@ -77,6 +77,19 @@ describe('mobile hand controls', () => {
     const sample = (gap: number) => latch.sample(gap, false, 1 / 30);
     expect([0.7, 0.7, 0.45, 0.18].map(sample)).toEqual([false, false, false, true]);
     expect([0.8, 0.85].map(sample)).toEqual([true, false]);
+  });
+
+  it('ignores the same short blur at any rate, and a longer one while the hand moves fast', () => {
+    for (const [dt, speed, blur] of [[1 / 15, 0, 0.13], [1 / 40, 0, 0.13], [1 / 40, 8, 0.2]]) {
+      const latch = new PinchLatch();
+      const sample = (gap: number) => latch.sample(gap, false, dt, speed);
+      [0.7, 0.7, 0.1, 0.1].forEach(sample);
+      for (let t = dt; t <= blur; t += dt) expect(sample(0.55)).toBe(true);
+      expect(sample(0.15)).toBe(true);
+      let t = 0;
+      while (latch.closed && t < 1) sample(0.55), (t += dt);
+      expect(t).toBeLessThan(0.3);
+    }
   });
 
   it('lets go equally fast on phones that look less often', () => {
@@ -183,6 +196,25 @@ describe('classifyHand with 3D landmarks', () => {
       expect(shape([true, true, false, false], 'tucked')).toBe('peace');
       expect(shape([false, false, false, false], 'tucked')).toBe('fist');
     }
+  });
+
+  it('keeps a shape when one finger wavers around the limit', () => {
+    const w = hand3d([true, true, false, false], 'tucked');
+    const reach = (r: number) => {
+      const k = w[9], l = Math.hypot(k.x, k.y);
+      w[12] = { x: (k.x / l) * l * r, y: (k.y / l) * l * r, z: 0 };
+      return classifyHand(flat(w).map((p, i) => (i === 12 ? { ...p, x: p.x + 30 } : p)), 90, w, 'peace');
+    };
+    expect([1.44, 1.36, 1.42, 1.35].map(reach)).toEqual(['peace', 'peace', 'peace', 'peace']);
+    expect(reach(1.2)).not.toBe('peace');
+  });
+
+  it('keeps fingers as thick when the hand turns sideways', () => {
+    const w = hand3d([true, true, true, true], 'out');
+    const side = w.map((p) => ({ x: p.x * 0.17 + p.z * 0.98, y: p.y, z: p.z * 0.17 - p.x * 0.98 }));
+    const front = fingerRadius(flat(w), w);
+    expect(Math.abs(fingerRadius(flat(side), side) / front - 1)).toBeLessThan(0.05);
+    expect(fingerRadius(flat(side), null) / front).toBeLessThan(1.01);
   });
 
   it('does not call a relaxed, half-closed hand a fist', () => {

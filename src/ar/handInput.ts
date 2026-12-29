@@ -197,7 +197,8 @@ export function startHandInput() {
     outside = 0;
     const indexCurled = h.world ? fingerBend(h.world, 0) > 2.1 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
     const wasClosed = latch.closed;
-    const pinching = latch.sample(h.pinch, indexCurled, dt);
+    // Fingertips outside the picture are guesses: keep holding, or not holding, until they are back.
+    const pinching = h.pinchSeen ? latch.sample(h.pinch, indexCurled, dt, handState.speed) : wasClosed;
     // Opening fingers move the midpoint. Drop at the last held position, not the spread fingertips.
     if (!wasClosed || (pinching && !latch.pending)) steer(tx, ty);
     handCursor.visible = true;
@@ -239,7 +240,7 @@ export function startHandInput() {
     vision.active = now - livelyAt < 1000;
     handState.still = handState.speed < 0.9 ? handState.still + dt : 0;
 
-    let raw: HandShape = pinching ? 'pinch' : latch.pending ? 'none' : classifyHand(h.pts, size, h.world);
+    let raw: HandShape = pinching ? 'pinch' : latch.pending || !h.tipsSeen ? 'none' : classifyHand(h.pts, size, h.world, handState.shape);
     // Over a card or button a hand is choosing something, unless it clearly shows a trick.
     if (hover && raw !== 'peace' && raw !== 'thumbsUp') raw = 'none';
     // Thumb and index together with the other fingers up is a pinch, not a flat hand to hop on.

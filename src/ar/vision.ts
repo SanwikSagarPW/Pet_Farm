@@ -40,6 +40,11 @@ export interface TrackedHand {
   world: P3[] | null;
   /** 'Left' / 'Right' as reported by the model ('' if unknown). */
   side: string;
+  /** Fingertips outside the camera picture are only guessed: thumb and index, and any of the five. */
+  pinchSeen: boolean;
+  tipsSeen: boolean;
+  /** 1 = seen just now, down to 0 when it hasn't been found for a while. */
+  strength: number;
 }
 
 /** When a camera picture was taken, where the phone pointed, and which part of it is searched for hands. */
@@ -64,6 +69,8 @@ interface HandTrack {
   check: HandCheck;
   shot: Shot;
   side: string;
+  /** How often it was seen. A single sighting may be a mistake (a toy, a pattern on the floor). */
+  sightings: number;
   shown: TrackedHand;
 }
 let nextId = 0;
@@ -80,6 +87,9 @@ type Backend = (hand: Picture | null, body: Picture | null) => void;
 
 /** Look for hands a little beyond what is on screen, so they are followed as they come and go. */
 const CROP_MARGIN = 0.06;
+
+/** A hand the model didn't report, while it did report another one, is kept this long (ms). */
+const KEEP = 300;
 
 const v3 = new THREE.Vector3();
 const step = { x: 0, y: 0 };
@@ -456,8 +466,10 @@ class Vision {
   /** Moves every hand to where it is in the picture on screen right now. */
   private follow() {
     const { view: V, uvScale: S, uvOffset: O } = this;
+    const now = performance.now();
     for (const tr of this.tracks) {
       const { motion: m, shown } = tr;
+      shown.strength = Math.min(1, Math.max(0, 1 - (now - shown.seenAt - 300) / 350));
       m.lead((this.now.at - tr.shot.at) / 1000, step);
       const warp = this.shift(tr.shot, this.now, this.warp);
       for (let i = 0; i < 21; i++) {
@@ -547,7 +559,7 @@ class Vision {
       });
       const known = best >= 0 ? free.splice(best, 1)[0].tr : null;
       const dt = known ? Math.min(0.3, Math.max(1 / 120, (this.flight.at - known.shot.at) / 1000)) : 1 / 30;
-      const tr: HandTrack = known ?? { id: ++nextId, motion: new HandMotion(), check: new HandCheck(), shot: new Shot(), side: '', shown: null! };
+      const tr: HandTrack = known ?? { id: ++nextId, motion: new HandMotion(), check: new HandCheck(), shot: new Shot(), side: '', sightings: 0, shown: null! };
       let l = 1, t = 1, rt = 0, b = 0;
       for (let i = 0; i < 63; i += 3) {
         l = Math.min(l, r.p[i]);
@@ -563,16 +575,24 @@ class Vision {
         continue;
       }
       tr.motion.update(r.p, sx, sy, dt);
+      tr.sightings++;
       tr.shot.copy(this.flight);
       if (r.score > 0.75) tr.side = r.side;
       const world = r.w.length === 63 && r.w.every(Number.isFinite) ? Array.from({ length: 21 }, (_, i) => ({ x: r.w[i * 3], y: r.w[i * 3 + 1], z: r.w[i * 3 + 2] })) : null;
       const flat = Array.from({ length: 21 }, (_, i) => ({ x: r.p[i * 3] * sx, y: r.p[i * 3 + 1] * sy }));
-      tr.shown = { id: tr.id, seenAt: now, pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0 })), pinch: world ? pinchGap(flat, world) : dist(flat[4], flat[8]) / Math.max(1e-3, dist(flat[0], flat[9])), size: 0, world, side: tr.side };
+      const inPicture = (i: number) => r.p[i * 3] > 0.005 && r.p[i * 3] < 0.995 && r.p[i * 3 + 1] > 0.005 && r.p[i * 3 + 1] < 0.995;
+      tr.shown = { id: tr.id, pinchSeen: inPicture(4) && inPicture(8), tipsSeen: [4, 8, 12, 16, 20].every(inPicture), strength: 1, seenAt: now, pts: Array.from({ length: 21 }, () => ({ x: 0, y: 0 })), pinch: world ? pinchGap(flat, world) : dist(flat[4], flat[8]) / Math.max(1e-3, dist(flat[0], flat[9])), size: 0, world, side: tr.side };
+      next.push(tr);
+    }
+    // One wrong find somewhere else must not take away the real hand, or the food in it.
+    for (const { tr } of free) {
+      if (tr.sightings < 2 || now - tr.shown.seenAt > KEEP) continue;
+      tr.shot.turn.copy(this.flight.turn);
       next.push(tr);
     }
     this.tracks = next;
     this.follow();
-    this.hands = next.map((tr) => tr.shown);
+    this.hands = next.filter((tr) => tr.sightings > 1).map((tr) => tr.shown);
   }
 }
 export const vision = new Vision();

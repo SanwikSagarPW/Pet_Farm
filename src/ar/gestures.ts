@@ -47,14 +47,8 @@ function toSegment(p: P, a: P, b: P) {
 /** Small hands pinch with the finger pads or cross the tips: still a pinch, though the two tips are apart. */
 const PAD = 0.1;
 
-/**
- * Thumb–index gap relative to the palm length: about 0.13 when the tips touch, 0.35 for a relaxed hand, 0.6+ for a flat one.
- * The picture shows touching fingertips far more reliably than the model's guess of their depth, so it is measured
- * there and scaled by the 3D hand (tilting the hand doesn't change it). The 3D gap only steps in when it is clearly
- * wide: fingers opened towards or away from the camera look closed in the picture.
- * The last joints count too (tip against the other finger's pad), so one badly placed tip doesn't hide a pinch.
- */
-export function pinchGap(pts: P[], w: P3[]) {
+/** How many picture units one metre of this hand takes up. Uses all 21 points, so it holds at any angle of the hand. */
+export function handScale(pts: P[], w: P3[]) {
   let px = 0, py = 0, wx = 0, wy = 0;
   for (let i = 0; i < 21; i++) {
     px += pts[i].x / 21;
@@ -67,8 +61,23 @@ export function pinchGap(pts: P[], w: P3[]) {
     seen += (pts[i].x - px) ** 2 + (pts[i].y - py) ** 2;
     real += (w[i].x - wx) ** 2 + (w[i].y - wy) ** 2;
   }
-  const pxPerMetre = Math.sqrt(seen / Math.max(1e-9, real));
-  const palm = Math.max(1e-6, pxPerMetre * dist3(w[0], w[9]));
+  return Math.sqrt(seen / Math.max(1e-9, real));
+}
+
+/** Half the thickness of a finger in the picture. With 3D points a hand seen from the side keeps its thick fingers. */
+export function fingerRadius(pts: P[], w: P3[] | null) {
+  return w ? handScale(pts, w) * Math.max(dist3(w[5], w[17]) * 0.135, dist3(w[0], w[9]) * 0.085) : Math.max(dist(pts[5], pts[17]) * 0.135, dist(pts[0], pts[9]) * 0.085);
+}
+
+/**
+ * Thumb–index gap relative to the palm length: about 0.13 when the tips touch, 0.35 for a relaxed hand, 0.6+ for a flat one.
+ * The picture shows touching fingertips far more reliably than the model's guess of their depth, so it is measured
+ * there and scaled by the 3D hand (tilting the hand doesn't change it). The 3D gap only steps in when it is clearly
+ * wide: fingers opened towards or away from the camera look closed in the picture.
+ * The last joints count too (tip against the other finger's pad), so one badly placed tip doesn't hide a pinch.
+ */
+export function pinchGap(pts: P[], w: P3[]) {
+  const palm = Math.max(1e-6, handScale(pts, w) * dist3(w[0], w[9]));
   const pads = Math.min(toSegment(pts[4], pts[7], pts[8]), toSegment(pts[8], pts[3], pts[4]));
   const flat = Math.min(dist(pts[4], pts[8]) / palm, pads / palm + PAD);
   return Math.max(flat, pinchRatio(w) - 0.4);
@@ -77,15 +86,21 @@ export function pinchGap(pts: P[], w: P3[]) {
 export const PINCH = { close: 0.3, open: 0.45 };
 
 /**
- * Turns the gap into "holding" / "not holding". Grabbing takes two camera samples in a row; letting go takes
- * three (two when they are wide open, or on phones that look only 10 times a second), because a fast move blurs the fingers for a moment and must not drop the food. The fingers must also really move together: a relaxed hand rests
+ * Turns the gap into "holding" / "not holding". Grabbing takes two camera samples in a row; letting go
+ * takes a moment (see RELEASE), because a fast move blurs the fingers and must not drop the food. The fingers must also really move together: a relaxed hand rests
  * with thumb and index close, and must not grab things by itself. A hand that was first seen already
  * pinching has to keep its fingertips together for about half a second instead.
  */
+/** Seconds the fingers must stay open to let go, the same at any rate of looking: opened a little, and opened wide. */
+const RELEASE = 0.14, RELEASE_WIDE = 0.045;
+/** A hand moving faster than this (hand sizes per second) is blurred: letting go takes longer then. */
+const BLURRED = 5;
+
 export class PinchLatch {
   closed = false;
   /** Samples in a row that disagree with `closed`. */
   private votes = 0;
+  private openFor = 0;
   /** Widest gap seen (twice in a row) since the last pinch or since the hand appeared. */
   private widest = -Infinity;
   private last = -Infinity;
@@ -110,8 +125,8 @@ export class PinchLatch {
     this.widest = -Infinity;
   }
 
-  /** `dt` = seconds since the sample before. */
-  sample(gap: number, curled: boolean, dt = 1 / 15) {
+  /** `dt` = seconds since the sample before, `speed` = hand sizes per second. */
+  sample(gap: number, curled: boolean, dt = 1 / 15, speed = 0) {
     if (!this.closed) this.widest = Math.max(this.widest, Math.min(this.last, gap));
     // Seen closing on the way, and now touching: no need to wait for another picture.
     const swift = !this.closed && !curled && gap < 0.22 && this.widest - this.last > 0.12;
@@ -119,10 +134,11 @@ export class PinchLatch {
     this.touching = gap < 0.25 && !curled ? this.touching + dt : Math.max(0, this.touching - dt * 2);
     const change = this.closed ? gap > (curled ? 0.6 : PINCH.open) : gap < PINCH.close && !curled && (this.widest - gap > 0.1 || this.touching > 0.55);
     this.votes = change ? this.votes + 1 : 0;
-    const wide = gap > 0.75 && !curled;
-    if (this.votes >= (this.closed ? (wide || dt >= 0.09 ? 2 : 3) : swift ? 1 : 2)) {
+    this.openFor = change ? this.openFor + dt : 0;
+    const needed = (gap > 0.75 && !curled ? RELEASE_WIDE : RELEASE) + (speed > BLURRED ? 0.08 : 0);
+    if (this.closed ? this.votes >= 2 && this.openFor >= needed : this.votes >= (swift ? 1 : 2)) {
       this.closed = !this.closed;
-      this.votes = 0;
+      this.votes = this.openFor = 0;
       this.widest = -Infinity;
     }
     return this.closed;
@@ -182,17 +198,24 @@ export function reachEdge(value: number, length: number, margin: number) {
   return Math.max(1, Math.min(length - 2, (value - inset) * length / (length - 2 * inset)));
 }
 
-/** Recognise a static hand shape. `pts` are screen points (for "up"), `world` optional 3D landmarks. */
-export function classifyHand(pts: P[], size: number, world?: P3[] | null): Exclude<HandShape, 'pinch'> {
+/** Straight fingers (index to little finger) of the shapes that are told apart by them. */
+const STRAIGHT: Partial<Record<HandShape, readonly number[]>> = { open: [1, 1, 1, 1], point: [1, 0, 0, 0], peace: [1, 1, 0, 0], fist: [0, 0, 0, 0], thumbsUp: [0, 0, 0, 0] };
+
+/**
+ * Recognise a static hand shape. `pts` are screen points (for "up"), `world` optional 3D landmarks. `before` is the
+ * shape shown so far: a finger on the limit then stays as it was instead of flickering.
+ */
+export function classifyHand(pts: P[], size: number, world?: P3[] | null, before: HandShape = 'none'): Exclude<HandShape, 'pinch'> {
   let ext: boolean[];
   let thumbOut: boolean;
   let tight = true;
   if (world && world.length === 21) {
     // Fingertip distance from the wrist, in knuckle distances: 1.45+ when straight, under 1 in a fist.
     const reach = FINGERS.map(([knuckle, , , tip]) => dist3(world[tip], world[0]) / Math.max(1e-4, dist3(world[knuckle], world[0])));
-    ext = reach.map((r) => r > 1.4);
+    const was = STRAIGHT[before];
+    ext = reach.map((r, i) => r > (was ? (was[i] ? 1.32 : 1.46) : 1.4));
     // A relaxed, half-closed hand is not a fist.
-    tight = reach.every((r) => r < 1.05);
+    tight = reach.every((r) => r < (before === 'fist' ? 1.15 : 1.05));
     const palm = dist3(world[0], world[9]);
     thumbOut = dist3(world[4], world[5]) > palm * 0.55 && angle(world[2], world[3], world[4]) < 0.7;
   } else {
@@ -206,6 +229,6 @@ export function classifyHand(pts: P[], size: number, world?: P3[] | null): Exclu
   if (fingers >= 4 || (fingers === 3 && thumbOut)) return 'open';
   if (index && middle && !ring && !pinky && dist(pts[8], pts[12]) > size * 0.16) return 'peace';
   if (index && !middle && !ring && !pinky) return 'point';
-  if (fingers === 0 && thumbOut && pts[4].y < pts[5].y - size * 0.25) return 'thumbsUp';
+  if (fingers === 0 && thumbOut && pts[4].y < pts[5].y - size * 0.25 && pts.every((p, i) => i === 4 || p.y > pts[4].y)) return 'thumbsUp';
   return fingers === 0 && tight ? 'fist' : 'none';
 }

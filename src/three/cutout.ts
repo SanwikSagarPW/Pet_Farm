@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { fingerRadius } from '../ar/gestures';
 import { fitFrame } from '../ar/motion';
+import type { TrackedHand } from '../ar/vision';
 import type { Box } from '../ar/visionCore';
 import { CameraCopy, passMaterial, pictureTarget, runPass } from './screenPass';
 
@@ -14,7 +16,8 @@ import { CameraCopy, passMaterial, pictureTarget, runPass } from './screenPass';
  * so the cut follows the real edge even if the person moved since the mask was made.
  *
  * Hands: 21 tracked points joined by tapered capsules, drawn as shapes at full screen resolution.
- * Their edges draw in where the picture doesn't look like this hand's skin.
+ * Their edges move to where the picture changes from this finger's skin to what is right beside it.
+ * Where both look alike (a wooden floor, the next finger) colour says nothing and the shape is used as it is.
  */
 
 /** Size of the packed mask: enough for clean outlines, small enough to filter thoroughly. */
@@ -160,6 +163,7 @@ export class Cutout {
   );
 
   private readonly lines = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SHAPES * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  private readonly strengths = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SHAPES), 1).setUsage(THREE.DynamicDrawUsage);
   private readonly sizes = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SHAPES * 4), 4).setUsage(THREE.DynamicDrawUsage);
   readonly hands: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
 
@@ -170,6 +174,7 @@ export class Cutout {
     g.setIndex([0, 1, 2, 0, 2, 3]);
     g.setAttribute('aLine', this.lines);
     g.setAttribute('aSize', this.sizes);
+    g.setAttribute('aStrength', this.strengths);
     g.instanceCount = 0;
     this.hands = new THREE.Mesh(
       g,
@@ -180,13 +185,15 @@ export class Cutout {
         vertexShader: /* glsl */ `
           attribute vec4 aLine; // from, to (px from the top-left of the view)
           attribute vec4 aSize; // radius at both ends (first one negative: a sleeve, not skin), palm centre
+          attribute float aStrength;
           uniform vec2 uView;
           uniform vec4 uLive;
           uniform sampler2D tLive;
           uniform float uGuide;
           varying vec2 vPos, vUv, vLive;
           varying vec4 vShape;
-          varying vec3 vSkin;
+          varying vec3 vSkin, vLeft, vRight;
+          varying float vStrength;
           vec3 look(vec2 px) { vec2 s = px / uView; return texture2D(tLive, vec2(s.x, 1.0 - s.y) * uLive.xy + uLive.zw).rgb; }
           void main() {
             vec2 along = aLine.zw - aLine.xy;
@@ -200,11 +207,19 @@ export class Cutout {
             vUv = px / uView;
             vLive = vec2(vUv.x, 1.0 - vUv.y) * uLive.xy + uLive.zw;
             // This hand's skin in this light: the palm is the safest place to look.
-            vSkin = vec3(0.0);
+            vSkin = vLeft = vRight = vec3(0.0);
+            vStrength = aStrength;
             if (uGuide > 0.5) {
               vec2 k = aSize.zw;
               float q = abs(aSize.x) * 0.7;
               vSkin = (look(k) * 2.0 + look(k + vec2(q, 0.0)) + look(k - vec2(q, 0.0)) + look(k + vec2(0.0, q)) + look(k - vec2(0.0, q))) / 6.0;
+              // A finger is often lighter or darker than the palm: use its own middle, if that is skin at all.
+              vec2 mid = (aLine.xy + aLine.zw) * 0.5, side = y * max(abs(aSize.x), aSize.y) * 1.9;
+              vec3 own = look(mid), v = own - vSkin;
+              vec3 tint = v - dot(v, vec3(0.299, 0.587, 0.114));
+              vSkin = mix(vSkin, own, 0.7 * smoothstep(0.03, 0.008, dot(tint, tint)));
+              vLeft = look(mid - side);
+              vRight = look(mid + side);
             }
             gl_Position = vec4(vUv.x * 2.0 - 1.0, 1.0 - vUv.y * 2.0, 0.0, 1.0);
           }`,
@@ -213,7 +228,8 @@ export class Cutout {
           uniform float uGuide;
           varying vec2 vPos, vUv, vLive;
           varying vec4 vShape;
-          varying vec3 vSkin;
+          varying vec3 vSkin, vLeft, vRight;
+          varying float vStrength;
           ${HOLE}
           void main() {
             // Distance to a tapered capsule, as a share of the finger's thickness.
@@ -227,14 +243,21 @@ export class Cutout {
             float soft = 0.2;
             if (uGuide > 0.5 && vShape.w < 0.5 && d > -0.45) {
               // Brightness changes a lot across a hand, its tint hardly does.
-              vec3 v = texture2D(tLive, vLive).rgb - vSkin;
+              vec3 live = texture2D(tLive, vLive).rgb, v = live - vSkin;
               float light = dot(v, vec3(0.299, 0.587, 0.114));
               vec3 tint = v - light;
               float like = exp(-dot(tint, tint) * 90.0 - light * light * 5.0);
-              d += mix(0.2, -0.05, smoothstep(0.1, 0.6, like));
+              like = smoothstep(0.1, 0.6, like);
+              // Where between the background beside the finger (0) and its skin (1) is this pixel?
+              vec3 back = vPos.y < 0.0 ? vLeft : vRight, line = vSkin - back;
+              float contrast = dot(line, line);
+              float t = smoothstep(0.25, 0.75, dot(live - back, line) / max(contrast, 1e-4));
+              // Cut away only what is skin by neither measure, and grow only over what is skin by both.
+              // With more skin beside it (the palm, the next finger) only the skin colour itself can tell.
+              d += mix(mix(0.28, -0.05, like), 0.28 * (1.0 - max(like, t)) - 0.22 * min(like, t), smoothstep(0.008, 0.04, contrast));
               soft = 0.16;
             }
-            gl_FragColor = vec4(0.0, 0.0, 0.0, smoothstep(soft, -soft, d) * hole(vUv));
+            gl_FragColor = vec4(0.0, 0.0, 0.0, smoothstep(soft, -soft, d) * vStrength * hole(vUv));
           }`,
       }),
     );
@@ -310,16 +333,16 @@ export class Cutout {
   }
 
   /** Draws the hands. Points in CSS px; `forearm` also covers the arm behind the wrist (when no person mask does). */
-  placeHands(hands: readonly { pts: readonly { x: number; y: number }[] }[], view: { left: number; top: number; width: number; height: number }, forearm: boolean) {
+  placeHands(hands: readonly Pick<TrackedHand, 'pts' | 'world' | 'strength'>[], view: { left: number; top: number; width: number; height: number }, forearm: boolean) {
     const L = this.lines.array as Float32Array, S = this.sizes.array as Float32Array;
     let n = 0;
-    for (const { pts: P } of hands.slice(0, 2)) {
-      const length = (i: number, j: number) => Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y);
-      const finger = Math.max(1, length(5, 17) * 0.135, length(0, 9) * 0.085);
+    for (const { pts: P, world, strength } of hands.slice(0, 2)) {
+      const finger = Math.max(1, fingerRadius(P, world));
       const px = (P[0].x + P[5].x + P[9].x * 2 + P[17].x) / 5 - view.left, py = (P[0].y + P[5].y + P[9].y * 2 + P[17].y) / 5 - view.top;
       const add = (x0: number, y0: number, x1: number, y1: number, r0: number, r1: number) => {
         L.set([x0 - view.left, y0 - view.top, x1 - view.left, y1 - view.top], n * 4);
         S.set([finger * r0, finger * r1, px, py], n * 4);
+        this.strengths.array[n] = strength;
         n++;
       };
       for (const [i, j, r0, r1] of BONES) add(P[i].x, P[i].y, P[j].x, P[j].y, r0, r1);
@@ -329,9 +352,9 @@ export class Cutout {
     this.hands.visible = n > 0;
     if (!n) return;
     this.handUniforms.uView.value.set(view.width, view.height);
-    for (const a of [this.lines, this.sizes]) {
+    for (const a of [this.lines, this.sizes, this.strengths]) {
       a.clearUpdateRanges();
-      a.addUpdateRange(0, n * 4);
+      a.addUpdateRange(0, n * a.itemSize);
       a.needsUpdate = true;
     }
   }
