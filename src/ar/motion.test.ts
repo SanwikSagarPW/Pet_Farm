@@ -106,6 +106,24 @@ describe('HandMotion', () => {
     expect(m.lead(0.1, lead).x).toBeCloseTo(0);
   });
 
+  it('keeps fingertips calm at rest but close behind a closing finger', () => {
+    const m = new HandMotion();
+    const p = hand(300, 200), rest = p[8 * 3] * 640;
+    const tip = () => m.cx + m.shape[16];
+    let wobble = 0;
+    for (let i = 0; i < 40; i++) {
+      p[8 * 3] = (rest + (i % 2 ? 1 : -1)) / 640;
+      m.update(p, 640, 640, 1 / 40);
+      if (i > 10) wobble = Math.max(wobble, Math.abs(tip() - rest));
+    }
+    expect(wobble).toBeLessThan(0.5);
+    for (let i = 1; i <= 8; i++) {
+      p[8 * 3] = (rest + i * 10) / 640;
+      m.update(p, 640, 640, 1 / 40);
+    }
+    expect(rest + 80 - tip()).toBeLessThan(15);
+  });
+
   it('does not take the phone turning for a moving hand', () => {
     const m = new HandMotion();
     for (let i = 0; i < 15; i++) {

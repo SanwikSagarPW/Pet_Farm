@@ -21,6 +21,8 @@ export class OneEuro {
 
 /** Landmarks that move with the hand as a whole, not with single fingers: wrist and knuckles. */
 const PALM = [0, 5, 9, 13, 17];
+/** The last joint and tip of thumb and index, and the other tips: they move quickest, and a late one is easy to see. */
+const QUICK = [3, 4, 7, 8, 12, 16, 20];
 /** Never look further ahead than this (seconds): a guess gets worse quickly. */
 const MAX_LEAD = 0.12;
 /** Speeds below this (reference px per second) are camera noise, not movement. */
@@ -45,7 +47,7 @@ export class HandMotion {
   private rawX = 0;
   private rawY = 0;
   private readonly center = [new OneEuro(1.5, 0.03), new OneEuro(1.5, 0.03)];
-  private readonly points = Array.from({ length: 42 }, () => new OneEuro(1.2, 0.012));
+  private readonly points = Array.from({ length: 42 }, (_, i) => new OneEuro(1.2, QUICK.includes(i >> 1) ? 0.035 : 0.012));
 
   /** `p` = 21 points (x, y, z flattened, 0..1), `w`/`h` = picture size in reference px. */
   update(p: ArrayLike<number>, w: number, h: number, dt: number) {

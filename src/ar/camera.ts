@@ -57,8 +57,8 @@ async function openCamera() {
 }
 
 function requestCamera(which: MediaTrackConstraints) {
-  const { width, height } = quality.camera;
-  const video: MediaTrackConstraints & { resizeMode?: ConstrainDOMString } = { ...which, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30, max: 30 }, resizeMode: { ideal: 'none' } };
+  const { width, height, fps } = quality.camera;
+  const video: MediaTrackConstraints & { resizeMode?: ConstrainDOMString } = { ...which, width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: fps, max: fps }, resizeMode: { ideal: 'none' } };
   return navigator.mediaDevices.getUserMedia({ audio: false, video });
 }
 

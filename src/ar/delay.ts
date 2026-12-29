@@ -103,6 +103,8 @@ export function matchCameraToSensors(video: HTMLVideoElement, turns: TurnHistory
   let seen = -1, sure = 0, tries = 0, busy = false;
   const stop = onFrame(ORDER.picture, () => {
     if (busy || picture.count === seen || !video.videoWidth) return;
+    // Fast cameras: movements between neighbouring pictures are too small to measure well.
+    if (last && picture.stamp - last.at < 25) return;
     seen = picture.count;
     const at = picture.stamp;
     if (turns.sample(at - 250, from).angleTo(turns.sample(at, to)) < 0.015) {

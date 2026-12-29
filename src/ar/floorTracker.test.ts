@@ -133,6 +133,20 @@ describe('FloorTracker', () => {
 });
 
 describe('Beat', () => {
+  it('keeps 20 and 40 checks a second on average, and all pictures of a slower camera', () => {
+    for (const [every, camera, want] of [[50, 30, 20], [25, 60, 40], [25, 30, 30]]) {
+      const beat = new Beat();
+      let n = 0;
+      for (let i = 0; i < camera * 10; i++) {
+        const now = 5000 + (i * 1000) / camera + ((i * 7) % 5) - 2;
+        if (beat.due(now, every) < 1) continue;
+        beat.take(now, every);
+        n++;
+      }
+      expect(Math.abs(n / 10 - want)).toBeLessThan(1);
+    }
+  });
+
   it('checks every second or third camera picture, evenly, and never in bursts', () => {
     for (const [ms, step] of [[66, 2], [100, 3]]) {
       const beat = new Beat(), every = wholePictures(ms), taken: number[] = [];

@@ -17,7 +17,10 @@ import { vision, type TrackedHand } from './vision';
 export const HAND_POINTER_ID = 7001;
 
 /** Live cursor state for the on-screen hand marker (read every frame, no React re-renders). */
-export const handCursor = { visible: false, x: 0, y: 0, pinching: false, closeness: 0, tips: [] as { x: number; y: number }[] };
+export const handCursor = { visible: false, x: 0, y: 0, pinching: false, closeness: 0, /** Thumb, index, middle, ring and little finger. */ tips: [] as { x: number; y: number }[] };
+
+/** Fingertip landmarks, thumb first. */
+const TIPS = [4, 8, 12, 16, 20];
 
 export interface HandHoverDetail {
   x: number;
@@ -198,7 +201,7 @@ export function startHandInput() {
     // Opening fingers move the midpoint. Drop at the last held position, not the spread fingertips.
     if (!wasClosed || (pinching && !latch.pending)) steer(tx, ty);
     handCursor.visible = true;
-    handCursor.tips = [h.pts[4], h.pts[8]];
+    handCursor.tips = TIPS.map((i) => h.pts[i]);
     handCursor.closeness = Math.max(0, Math.min(1, (PINCH.close + 0.3 - h.pinch) / 0.3));
 
     let target = wasClosed && pinching ? null : targetAt(cx, cy);

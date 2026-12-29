@@ -264,7 +264,8 @@ class Vision {
     const slow = perf.visionSlowdown * (this.mainThread ? 2 : 1);
     const following = now - this.lostAt < 1200;
     const { every, beats } = this;
-    every.hands = wholePictures(Math.max((!following ? v.idleMs : this.active ? v.activeMs : v.handMs) * slow, this.cost.hands * 1.4));
+    // An active hand keeps its exact average rate, even when that isn't a whole number of pictures.
+    every.hands = following && this.active ? Math.max(v.activeMs * slow, this.cost.hands * 1.4) : wholePictures(Math.max((following ? v.handMs : v.idleMs) * slow, this.cost.hands * 1.4));
     every.seg = wholePictures(Math.max((this.person.seen ? v.personMs : 500) * slow, this.cost.seg * 1.4));
     // How overdue each model is (1 = due now).
     const h = beats.hands.due(now, every.hands), s = this.segReady ? beats.seg.due(now, every.seg) : 0;
