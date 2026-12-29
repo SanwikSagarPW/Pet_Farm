@@ -242,17 +242,22 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     }
   };
 
+  /** First tap: the food waits in front of the pet. The next tap feeds it. */
+  const putDown = (id: string) => {
+    const f = st.current.food;
+    showFood(id);
+    f.mode = 'spawn';
+    f.pos.copy(SPAWN);
+    f.scale = 0.01; // pop in
+    audio.play('pop');
+  };
+
   useEffect(() => {
     const f = st.current.food;
     if ((f.mode === 'drag' || f.mode === 'return') && f.id === foodId) return;
-    if (f.mode === 'fly' || (f.mode === 'eaten' && !foodId)) return;
-    showFood(foodId);
-    if (foodId) {
-      f.mode = 'spawn';
-      f.pos.copy(SPAWN);
-      f.scale = 0.01; // pop in
-      audio.play('pop');
-    }
+    if (f.mode === 'fly' || (f.mode === 'eaten' && !foodId) || (f.mode === 'spawn' && f.id === foodId)) return;
+    if (foodId) putDown(foodId);
+    else showFood(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foodId]);
 
@@ -302,11 +307,14 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
 
   const canFeed = () => interactiveRef.current && useGame.getState().phase === 'feeding' && !useGame.getState().round.eaten;
 
+  /** A food is waiting (or just settling down), so a tap can feed it. */
+  const waiting = () => canFeed() && (st.current.food.mode === 'spawn' || st.current.food.mode === 'return');
+
   const flyToBowl = () => {
     const f = st.current.food;
     useAR.getState().set({ carry: 'flying' });
     f.mode = 'fly';
-    f.from.copy(f.pos);
+    f.from.copy(foodHolder.current.position);
     f.t = 0;
     audio.play('whoosh');
   };
@@ -358,7 +366,9 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     };
     const onUp = (e: PointerEvent) => {
       if (f.mode !== 'drag' || e.pointerId !== f.pointerId) return;
-      if (e.type !== 'pointercancel' && canFeed()) {
+      // Tapping (or a short pinch on) a card only puts the food down.
+      const placed = carried.fromCard && carried.far < 60;
+      if (e.type !== 'pointercancel' && canFeed() && !placed) {
         moveFood(e.clientX, e.clientY);
         // Little hands: letting go anywhere feeds. Only carrying it back to the basket puts it away.
         const basket = document.querySelector('[data-basket]')?.getBoundingClientRect();
@@ -368,12 +378,12 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       f.mode = 'return';
       f.from.copy(f.pos);
       f.t = 0;
-      audio.play('drop');
+      audio.play(placed ? 'pop' : 'drop');
     };
     /** How far the food has been carried since it was picked up (screen px). */
-    const carried = { x: 0, y: 0, far: 0 };
-    const beginDrag = (pointerId: number, x: number, y: number) => {
-      Object.assign(carried, { x, y, far: 0 });
+    const carried = { x: 0, y: 0, far: 0, fromCard: false };
+    const beginDrag = (pointerId: number, x: number, y: number, fromCard = false) => {
+      Object.assign(carried, { x, y, far: 0, fromCard });
       f.mode = 'drag';
       f.pointerId = pointerId;
       f.scale = 1;
@@ -387,17 +397,16 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
       // Ignore touches on UI (buttons, panels); everything else is the 3D view.
       if (!canFeed() || !(e.target instanceof Element) || !el.contains(e.target) || e.target.closest('button,a,input,label,[data-ui]')) return;
       setRay(e.clientX, e.clientY);
-      if (canFeed() && f.mode === 'spawn') {
+      if (waiting()) {
         // When the stage is small (AR), food and bowl can be close on screen: pick the nearer one.
-        const dFood = screenDistanceTo(f.pos, e.clientX, e.clientY);
+        const dFood = screenDistanceTo(foodHolder.current.position, e.clientX, e.clientY);
         const dBowl = screenDistanceTo(BOWL, e.clientX, e.clientY);
         if (ray.intersectObject(foodHolder.current, true).length > 0 || (dFood < 110 && dFood <= dBowl)) return beginDrag(e.pointerId, e.clientX, e.clientY);
-        // Tapping the bowl also feeds – easier for small hands.
-        if (e.pointerId !== HAND_POINTER_ID) {
-          if (ray.intersectObject(bowl, true).length > 0) return flyToBowl();
-          const onPet = ray.intersectObject(petHolder.current, true).length > 0;
-          if (!onPet && dBowl < 100) return flyToBowl();
-        }
+        // The next tap or pinch feeds, wherever it lands: easier for small hands. A food the pet has
+        // just refused is only offered again on purpose, by tapping the bowl.
+        const { attempts } = useGame.getState().round;
+        const refused = attempts.length > 0 && attempts[attempts.length - 1].foodId === f.id;
+        if (!refused || ray.intersectObject(bowl, true).length > 0) return flyToBowl();
       }
       if (f.mode === 'drag' || f.mode === 'fly') return;
       // Tap the pet: it giggles.
@@ -437,21 +446,24 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
         palm: () => ({ on: st.current.palm.on, k: st.current.palm.k, hole: { ...occlusionHole }, holder: petHolder.current.position.toArray() }),
       };
     }
+    let tapped = -Infinity;
     const unsub = dragBus.subscribe((id, x, y, pid) => {
       if (!canFeed() || f.mode === 'fly' || f.mode === 'drag') return;
       if (useGame.getState().foodId !== id) useGame.getState().selectFood(id);
       if (f.id !== id) showFood(id);
-      beginDrag(pid, x, y);
+      beginDrag(pid, x, y, true);
     }, () => {
-      if (canFeed() && f.mode === 'spawn') flyToBowl();
+      if (waiting()) flyToBowl();
     }, (id) => {
       if (!canFeed() || f.mode === 'fly' || f.mode === 'drag') return useGame.getState().selectFood(id);
+      if (waiting() && f.id === id) {
+        // A nervous double tap is still the first tap.
+        if (performance.now() - tapped > 350) flyToBowl();
+        return;
+      }
+      tapped = performance.now();
+      putDown(id);
       useGame.getState().selectFood(id);
-      showFood(id);
-      f.pos.copy(SPAWN);
-      f.scale = 1;
-      f.pointerId = -1;
-      flyToBowl();
     });
     return () => {
       el.removeEventListener('pointerdown', onDown);
@@ -577,7 +589,7 @@ export function FeedingWorld({ animal, surface, dropRing, interactive, onPetHeig
     } else if (f.mode === 'drag') {
       const carry = aim(f.x, f.y) ? 'ready' : f.pointerId === HAND_POINTER_ID ? 'hand' : 'touch';
       if (useAR.getState().carry !== carry) useAR.getState().set({ carry });
-      holder.position.lerp(f.pos, Math.min(1, dt * 20));
+      holder.position.lerp(f.pos, 1 - Math.exp(-dt * 60)); // hand positions are already smoothed: don't trail behind
       // Swing a little in the direction of movement, like it's really being carried.
       const vx = (holder.position.x - s.prev.x) / dt, vz = (holder.position.z - s.prev.z) / dt;
       s.tilt.x = THREE.MathUtils.damp(s.tilt.x, THREE.MathUtils.clamp(vz * 0.5, -0.6, 0.6), 10, dt);

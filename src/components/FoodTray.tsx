@@ -8,7 +8,7 @@ import { Thumb } from './Thumb';
 import { Icon } from './Icons';
 
 /**
- * Horizontal food basket. Tap = choose food. Swipe UP from a food = drag it straight into
+ * Horizontal food basket. First tap = put the food down, next tap = feed. Swipe UP from a food = drag it straight into
  * the 3D scene (swiping sideways still scrolls the basket).
  */
 const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSelect, disabled }: { id: string; name: string; color: string; selected: boolean; cls: keyof typeof classInfo; onSelect: (id: string) => void; disabled?: boolean }) {
@@ -19,7 +19,7 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
       type="button"
       data-food={id}
       disabled={disabled}
-      aria-label={`${name}. Tap to feed, or drag up.`}
+      aria-label={`${name}. Tap to put it down, tap again to feed, or drag up.`}
       aria-pressed={selected}
       style={{ touchAction: 'pan-x' }}
       className={`press relative flex w-24 shrink-0 snap-center flex-col items-center tile px-1 pt-1 pb-1.5 ${selected ? 'tile-on' : ''}`}

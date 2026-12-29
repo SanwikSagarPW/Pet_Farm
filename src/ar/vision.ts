@@ -94,6 +94,8 @@ class Vision {
   readonly uvOffset = [0, 0];
   hands: TrackedHand[] = [];
   running = false;
+  /** The hand moves or pinches: look at the quicker of the two steady rates. Set by handInput.ts. */
+  active = false;
   /** Last frame cost in ms, measured inside the worker – for tuning. */
   readonly timings = { hands: 0, seg: 0 };
   /** Where the picture is on screen (CSS px). */
@@ -262,7 +264,7 @@ class Vision {
     const slow = perf.visionSlowdown * (this.mainThread ? 2 : 1);
     const following = now - this.lostAt < 1200;
     const { every, beats } = this;
-    every.hands = wholePictures(Math.max((following ? v.handMs : v.idleMs) * slow, this.cost.hands * 1.4));
+    every.hands = wholePictures(Math.max((!following ? v.idleMs : this.active ? v.activeMs : v.handMs) * slow, this.cost.hands * 1.4));
     every.seg = wholePictures(Math.max((this.person.seen ? v.personMs : 500) * slow, this.cost.seg * 1.4));
     // How overdue each model is (1 = due now).
     const h = beats.hands.due(now, every.hands), s = this.segReady ? beats.seg.due(now, every.seg) : 0;
@@ -284,6 +286,11 @@ class Vision {
   /** The last camera picture a model looked at (picture.count), so other work can use the ones in between. */
   get usedPicture() {
     return this.analysed;
+  }
+
+  /** Hands are checked on every picture, so there are none in between. */
+  get everyPicture() {
+    return this.running && this.active && this.every.hands < 40;
   }
 
   /** The camera <video> in camera / floor modes (used to sharpen the mask edges), else null. */
@@ -395,7 +402,7 @@ class Vision {
   }
 
   stop() {
-    this.running = false;
+    this.running = this.active = false;
     this.unloadIn(180_000);
     this.stopLoop?.();
     this.stopLoop = null;

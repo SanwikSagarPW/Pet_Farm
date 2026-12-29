@@ -245,6 +245,8 @@ export function FeedingScene() {
   else if (playing) {
     if (dragging) hint = 'Let go!';
     else if (ar.carry === 'flying') hint = `Here you go, ${animal.name}!`;
+    else if (food && round.attempts[round.attempts.length - 1]?.foodId === food.id) hint = 'Try another food!';
+    else if (food) hint = handsOn ? 'Pinch or tap to feed!' : 'Tap again to feed!';
     else hint = handsOn ? 'Pinch a food!' : 'Tap a food!';
   }
 

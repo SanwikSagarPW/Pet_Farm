@@ -88,6 +88,7 @@ export function startHandInput() {
   let cx = NaN, cy = NaN;
   const vote = new ShapeVote();
   let lostAt = -Infinity;
+  let livelyAt = -Infinity;
   /** Since when the fingers are outside the screen (0 = they aren't). */
   let outside = 0;
   let firedShape: HandShape = 'none';
@@ -109,6 +110,7 @@ export function startHandInput() {
     highlight(null);
     near.el = null;
     handCursor.visible = handCursor.pinching = handState.present = false;
+    vision.active = false;
     vote.reset();
     handState.shape = firedShape = 'none';
     handState.speed = handState.held = handState.still = 0;
@@ -229,6 +231,9 @@ export function startHandInput() {
     handState.tip = h.pts[8];
     handState.size = size;
     handState.speed += (speed - handState.speed) * 0.35;
+    // Quick checks while something happens and shortly after, slower ones for a resting hand to stay cool.
+    if (latch.closed || latch.pending || h.pinch < 0.55 || handState.speed > 0.6) livelyAt = now;
+    vision.active = now - livelyAt < 1000;
     handState.still = handState.speed < 0.9 ? handState.still + dt : 0;
 
     let raw: HandShape = pinching ? 'pinch' : latch.pending ? 'none' : classifyHand(h.pts, size, h.world);

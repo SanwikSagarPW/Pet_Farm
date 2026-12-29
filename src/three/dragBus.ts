@@ -20,7 +20,7 @@ export const dragBus = {
   start(foodId: string, x: number, y: number, pointerId: number) {
     listener?.(foodId, x, y, pointerId);
   },
-  /** One tap: the food goes straight to the bowl. */
+  /** A tap on a card: the first puts the food down in front of the pet, the next feeds it. */
   give(foodId: string) {
     giveFood?.(foodId);
   },

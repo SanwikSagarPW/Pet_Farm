@@ -78,7 +78,7 @@ export const PINCH = { close: 0.3, open: 0.45 };
 
 /**
  * Turns the gap into "holding" / "not holding". Grabbing takes two camera samples in a row; letting go takes
- * three (two on phones that look only 10 times a second), because a fast move blurs the fingers for a moment and must not drop the food. The fingers must also really move together: a relaxed hand rests
+ * three (two when they are wide open, or on phones that look only 10 times a second), because a fast move blurs the fingers for a moment and must not drop the food. The fingers must also really move together: a relaxed hand rests
  * with thumb and index close, and must not grab things by itself. A hand that was first seen already
  * pinching has to keep its fingertips together for about half a second instead.
  */
@@ -113,11 +113,14 @@ export class PinchLatch {
   /** `dt` = seconds since the sample before. */
   sample(gap: number, curled: boolean, dt = 1 / 15) {
     if (!this.closed) this.widest = Math.max(this.widest, Math.min(this.last, gap));
+    // Seen closing on the way, and now touching: no need to wait for another picture.
+    const swift = !this.closed && !curled && gap < 0.22 && this.widest - this.last > 0.12;
     this.last = gap;
     this.touching = gap < 0.25 && !curled ? this.touching + dt : Math.max(0, this.touching - dt * 2);
     const change = this.closed ? gap > (curled ? 0.6 : PINCH.open) : gap < PINCH.close && !curled && (this.widest - gap > 0.1 || this.touching > 0.55);
     this.votes = change ? this.votes + 1 : 0;
-    if (this.votes >= (this.closed && dt < 0.09 ? 3 : 2)) {
+    const wide = gap > 0.75 && !curled;
+    if (this.votes >= (this.closed ? (wide || dt >= 0.09 ? 2 : 3) : swift ? 1 : 2)) {
       this.closed = !this.closed;
       this.votes = 0;
       this.widest = -Infinity;

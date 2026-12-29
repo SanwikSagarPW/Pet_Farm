@@ -40,6 +40,8 @@ export interface Quality {
     /** All rates are steady and in whole camera pictures (33 ms), so the phone stays cool. */
     /** ms between hand checks while a hand is in view, and while there is none. */
     handMs: number;
+    /** The same while the hand moves or pinches, when every picture counts. */
+    activeMs: number;
     idleMs: number;
     /** ms between person-mask updates while someone is in view (0 = no person mask). */
     personMs: number;
@@ -57,17 +59,17 @@ const TIERS: Record<Tier, Quality> = {
   low: {
     tier: 'low', dpr: 1, petCell: 0.028, shells: 4, cardShells: 3, strands: 62, foodSmoothing: 0, cardsPerFrame: 1, fps: 30, cardsMove: 'never', sharpEdges: false, xrScale: 0.7,
     camera: { width: 640, height: 480 },
-    vision: { frameSize: 320, handMs: 100, idleMs: 266, personMs: 0, floorMs: 66, floorSize: 160, hands: 1, together: false },
+    vision: { frameSize: 320, handMs: 100, activeMs: 66, idleMs: 266, personMs: 0, floorMs: 66, floorSize: 160, hands: 1, together: false },
   },
   mid: {
     tier: 'mid', dpr: 1.5, petCell: 0.021, shells: 7, cardShells: 4, strands: 90, foodSmoothing: 1, cardsPerFrame: 1, fps: 60, cardsMove: 'notInAR', sharpEdges: true, xrScale: 0.85,
     camera: { width: 1280, height: 720 },
-    vision: { frameSize: 480, handMs: 66, idleMs: 166, personMs: 100, floorMs: 66, floorSize: 224, hands: 1, together: false },
+    vision: { frameSize: 480, handMs: 66, activeMs: 33, idleMs: 166, personMs: 100, floorMs: 66, floorSize: 224, hands: 1, together: false },
   },
   high: {
     tier: 'high', dpr: 1.75, petCell: 0.016, shells: 11, cardShells: 6, strands: 115, foodSmoothing: 1, cardsPerFrame: 3, fps: 60, cardsMove: 'always', sharpEdges: true, xrScale: 1,
     camera: { width: 1280, height: 720 },
-    vision: { frameSize: 640, handMs: 33, idleMs: 100, personMs: 66, floorMs: 66, floorSize: 224, hands: 2, together: true },
+    vision: { frameSize: 640, handMs: 33, activeMs: 33, idleMs: 100, personMs: 66, floorMs: 66, floorSize: 224, hands: 2, together: true },
   },
 };
 

@@ -96,7 +96,12 @@ try {
       rows[pet.short]['touch fps'] = Math.round(touched.perSecond);
 
       const food = page.locator('[data-basket] button[aria-label*="drag up"]').first();
-      await food.click(); // one tap feeds
+      await food.click(); // the first tap puts it down, the next one feeds
+      await page.waitForTimeout(600);
+      check((await page.evaluate(() => window.__feedLearn.foodMode())) === 'spawn', `${pet.short}: the first tap did not just put the food down`);
+      if (pet.short === 'Mimi') await page.mouse.click(210, 300); // anywhere will do
+      else await food.click();
+      check((await page.evaluate(() => window.__feedLearn.foodMode())) === 'fly', `${pet.short}: the next tap did not feed`);
       budget('food', await measure(500), BUDGET.busy);
       await page.waitForFunction(() => ['eat', 'refuse'].includes(window.__feedLearn.act()), null, { timeout: 20_000, polling: 16 });
       budget('eating', await measure(500), BUDGET.busy);

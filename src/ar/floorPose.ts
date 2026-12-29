@@ -137,7 +137,7 @@ export function trackFloor(video: HTMLVideoElement, turns: TurnHistory, height: 
     const every = wholePictures(quality.vision.floorMs * perf.visionSlowdown);
     const due = beat.due(now, every);
     // Take turns with the hand and people models, so no single picture gets all the work.
-    if (due < 1 || (vision.usedPicture === picture.count && due < 1.4)) return;
+    if (due < 1 || (vision.usedPicture === picture.count && !vision.everyPicture && due < 1.4)) return;
     seen = picture.count;
     beat.take(now, every);
     busy = true;

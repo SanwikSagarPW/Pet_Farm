@@ -72,6 +72,13 @@ describe('ShapeVote', () => {
 });
 
 describe('mobile hand controls', () => {
+  it('grabs on the first touching picture when it saw the fingers close, and drops fast when they spread wide', () => {
+    const latch = new PinchLatch();
+    const sample = (gap: number) => latch.sample(gap, false, 1 / 30);
+    expect([0.7, 0.7, 0.45, 0.18].map(sample)).toEqual([false, false, false, true]);
+    expect([0.8, 0.85].map(sample)).toEqual([true, false]);
+  });
+
   it('lets go equally fast on phones that look less often', () => {
     const latch = new PinchLatch();
     [0.7, 0.7, 0.1, 0.1].forEach((g) => latch.sample(g, false, 0.1));
