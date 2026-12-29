@@ -15,8 +15,9 @@ import * as THREE from 'three';
 import { onFrame, ORDER } from '../frameLoop';
 import { perf, quality } from '../quality';
 import { screenRect, viewport } from '../utils/screenRect';
+import { Beat, wholePictures } from './beat';
 import { picture } from './camera';
-import { dist, pinchGap, type P3 } from './gestures';
+import { dist, HandCheck, pinchGap, type P3 } from './gestures';
 import { fitFrame, HandMotion, turnWarp, type TurnHistory } from './motion';
 import { PERSON_SIZE, type Box, type Picture, type RawHand, type VisionInit, type VisionResult } from './visionCore';
 
@@ -60,6 +61,7 @@ class Shot {
 interface HandTrack {
   id: number;
   motion: HandMotion;
+  check: HandCheck;
   shot: Shot;
   side: string;
   shown: TrackedHand;
@@ -78,8 +80,6 @@ type Backend = (hand: Picture | null, body: Picture | null) => void;
 
 /** Look for hands a little beyond what is on screen, so they are followed as they come and go. */
 const CROP_MARGIN = 0.06;
-/** Camera pictures arrive every 33 ms, give or take: being a hair early must not cost a whole picture. */
-const EARLY = 8;
 
 const v3 = new THREE.Vector3();
 const step = { x: 0, y: 0 };
@@ -94,8 +94,6 @@ class Vision {
   readonly uvOffset = [0, 0];
   hands: TrackedHand[] = [];
   running = false;
-  /** Fingers may just have closed or opened: check again as soon as the device can, to be sure. */
-  hurry = false;
   /** Last frame cost in ms, measured inside the worker – for tuning. */
   readonly timings = { hands: 0, seg: 0 };
   /** Where the picture is on screen (CSS px). */
@@ -107,7 +105,8 @@ class Vision {
   /** Typical cost of each model in ms, so slow devices are never flooded with frames. */
   private readonly cost = { hands: 0, seg: 0 };
   private readonly runs = { hands: 0, seg: 0 };
-  private readonly lastRun = { hands: 0, seg: 0 };
+  private readonly beats = { hands: new Beat(), seg: new Beat() };
+  private readonly every = { hands: 100, seg: 100 };
   private segReady = false;
   /** Which processor each model runs on, e.g. 'hands:GPU seg:GPU' (for tuning). */
   delegates = '';
@@ -262,10 +261,11 @@ class Vision {
     const v = quality.vision;
     const slow = perf.visionSlowdown * (this.mainThread ? 2 : 1);
     const following = now - this.lostAt < 1200;
-    const handGap = Math.max(this.hurry ? 0 : (following ? v.handMs : v.idleMs) * slow, this.cost.hands * 1.4, 1);
-    const segGap = Math.max((this.person.seen ? v.personMs : 500) * slow, this.cost.seg * 1.4);
+    const { every, beats } = this;
+    every.hands = wholePictures(Math.max((following ? v.handMs : v.idleMs) * slow, this.cost.hands * 1.4));
+    every.seg = wholePictures(Math.max((this.person.seen ? v.personMs : 500) * slow, this.cost.seg * 1.4));
     // How overdue each model is (1 = due now).
-    const h = (now - this.lastRun.hands + EARLY) / handGap, s = this.segReady ? (now - this.lastRun.seg + EARLY) / segGap : 0;
+    const h = beats.hands.due(now, every.hands), s = this.segReady ? beats.seg.due(now, every.seg) : 0;
     if (h < 1 && s < 1) return null;
     if (h >= 1 && s >= 1 && v.together) return { hands: true, seg: true };
     return h >= s ? { hands: true, seg: false } : { hands: false, seg: true };
@@ -274,11 +274,16 @@ class Vision {
   private start(plan: Plan, now: number) {
     this.busy = true;
     this.flight.copy(this.now);
-    if (plan.hands) this.lastRun.hands = now;
+    if (plan.hands) this.beats.hands.take(now, this.every.hands);
     if (plan.seg) {
-      this.lastRun.seg = now;
+      this.beats.seg.take(now, this.every.seg);
       this.onPersonShot?.();
     }
+  }
+
+  /** The last camera picture a model looked at (picture.count), so other work can use the ones in between. */
+  get usedPicture() {
+    return this.analysed;
   }
 
   /** The camera <video> in camera / floor modes (used to sharpen the mask edges), else null. */
@@ -390,7 +395,7 @@ class Vision {
   }
 
   stop() {
-    this.running = this.hurry = false;
+    this.running = false;
     this.unloadIn(180_000);
     this.stopLoop?.();
     this.stopLoop = null;
@@ -534,7 +539,21 @@ class Vision {
       });
       const known = best >= 0 ? free.splice(best, 1)[0].tr : null;
       const dt = known ? Math.min(0.3, Math.max(1 / 120, (this.flight.at - known.shot.at) / 1000)) : 1 / 30;
-      const tr: HandTrack = known ?? { id: ++nextId, motion: new HandMotion(), shot: new Shot(), side: '', shown: null! };
+      const tr: HandTrack = known ?? { id: ++nextId, motion: new HandMotion(), check: new HandCheck(), shot: new Shot(), side: '', shown: null! };
+      let l = 1, t = 1, rt = 0, b = 0;
+      for (let i = 0; i < 63; i += 3) {
+        l = Math.min(l, r.p[i]);
+        rt = Math.max(rt, r.p[i]);
+        t = Math.min(t, r.p[i + 1]);
+        b = Math.max(b, r.p[i + 1]);
+      }
+      const palm = Math.hypot((r.p[27] - r.p[0]) * sx, (r.p[28] - r.p[1]) * sy);
+      if (!tr.check.accept(palm, Math.max((rt - l) * sx, (b - t) * sy)) && known) {
+        // Keep what was seen before. It has already been moved along with the phone's turn.
+        known.shot.turn.copy(this.flight.turn);
+        next.push(known);
+        continue;
+      }
       tr.motion.update(r.p, sx, sy, dt);
       tr.shot.copy(this.flight);
       if (r.score > 0.75) tr.side = r.side;

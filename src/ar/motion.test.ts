@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { DelayFinder, shiftOf } from './delay';
-import { FloorFinder } from './floor';
+import { agree, FloorFinder } from './floor';
 import { coverFov, fitFrame, HandMotion, steadyTurn, TurnHistory, turnWarp } from './motion';
 
 const deg = THREE.MathUtils.degToRad;
@@ -130,6 +130,18 @@ describe('camera picture geometry', () => {
     expect(w * h).toBeGreaterThan(480 * 270 * 0.98);
     expect(w * h).toBeLessThan(480 * 270 * 1.02);
     expect(fitFrame(200, 100, 480)).toEqual([200, 100]);
+  });
+});
+
+describe('several anchors', () => {
+  it('outvote one that ARCore moved wrongly', () => {
+    const out = { x: 0, y: 0, z: 0 }, fits: boolean[] = [];
+    const p = (x: number) => ({ x, y: -1, z: -1 });
+    expect(agree([p(0.01), p(0.7), p(0), p(0.02)], 4, out, fits)).toBe(3);
+    expect(out.x).toBeCloseTo(0.01);
+    expect(fits).toEqual([true, false, true, true]);
+    expect(agree([p(0.3)], 1, out, fits)).toBe(1);
+    expect(out.x).toBeCloseTo(0.3);
   });
 });
 

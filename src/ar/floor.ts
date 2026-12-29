@@ -13,6 +13,27 @@ const TOLERANCE = 0.04;
 /** A height change bigger than this (m) is another surface: go there at once instead of sliding. */
 const STEP = 0.1;
 
+/**
+ * The place most of several measurements agree on: `out` gets the average of those near the middle one.
+ * `fits[i]` tells which ones counted. Returns how many did.
+ */
+export function agree(points: readonly FloorPoint[], n: number, out: FloorPoint, fits: boolean[]) {
+  const middle = (k: 'x' | 'y' | 'z') => points.slice(0, n).map((p) => p[k]).sort((a, b) => a - b)[(n - 1) >> 1];
+  const x = middle('x'), y = middle('y'), z = middle('z');
+  const far = points.slice(0, n).map((p) => Math.hypot(p.x - x, p.y - y, p.z - z));
+  const limit = Math.max(TOLERANCE, Math.min(...far) + 1e-6);
+  let count = 0, sx = 0, sy = 0, sz = 0;
+  for (let i = 0; i < n; i++) {
+    if (!(fits[i] = far[i] <= limit)) continue;
+    count++;
+    sx += points[i].x;
+    sy += points[i].y;
+    sz += points[i].z;
+  }
+  if (count) Object.assign(out, { x: sx / count, y: sy / count, z: sz / count });
+  return count;
+}
+
 export class FloorFinder {
   /** Where the pet would go. */
   readonly spot: FloorPoint = { x: 0, y: 0, z: 0 };

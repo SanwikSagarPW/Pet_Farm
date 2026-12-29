@@ -37,11 +37,22 @@ export function pinchRatio(w: P3[]) {
   return dist3(w[4], w[8]) / Math.max(1e-4, dist3(w[0], w[9]));
 }
 
+/** Distance from a point to the line between two others. */
+function toSegment(p: P, a: P, b: P) {
+  const x = b.x - a.x, y = b.y - a.y;
+  const t = Math.min(1, Math.max(0, ((p.x - a.x) * x + (p.y - a.y) * y) / Math.max(1e-9, x * x + y * y)));
+  return Math.hypot(p.x - a.x - x * t, p.y - a.y - y * t);
+}
+
+/** Small hands pinch with the finger pads or cross the tips: still a pinch, though the two tips are apart. */
+const PAD = 0.1;
+
 /**
  * Thumb–index gap relative to the palm length: about 0.13 when the tips touch, 0.35 for a relaxed hand, 0.6+ for a flat one.
  * The picture shows touching fingertips far more reliably than the model's guess of their depth, so it is measured
  * there and scaled by the 3D hand (tilting the hand doesn't change it). The 3D gap only steps in when it is clearly
  * wide: fingers opened towards or away from the camera look closed in the picture.
+ * The last joints count too (tip against the other finger's pad), so one badly placed tip doesn't hide a pinch.
  */
 export function pinchGap(pts: P[], w: P3[]) {
   let px = 0, py = 0, wx = 0, wy = 0;
@@ -57,7 +68,9 @@ export function pinchGap(pts: P[], w: P3[]) {
     real += (w[i].x - wx) ** 2 + (w[i].y - wy) ** 2;
   }
   const pxPerMetre = Math.sqrt(seen / Math.max(1e-9, real));
-  const flat = dist(pts[4], pts[8]) / Math.max(1e-6, pxPerMetre * dist3(w[0], w[9]));
+  const palm = Math.max(1e-6, pxPerMetre * dist3(w[0], w[9]));
+  const pads = Math.min(toSegment(pts[4], pts[7], pts[8]), toSegment(pts[8], pts[3], pts[4]));
+  const flat = Math.min(dist(pts[4], pts[8]) / palm, pads / palm + PAD);
   return Math.max(flat, pinchRatio(w) - 0.4);
 }
 
@@ -65,7 +78,7 @@ export const PINCH = { close: 0.3, open: 0.45 };
 
 /**
  * Turns the gap into "holding" / "not holding". Grabbing takes two camera samples in a row; letting go takes
- * three, because a fast move blurs the fingers for a moment and must not drop the food. The fingers must also really move together: a relaxed hand rests
+ * three (two on phones that look only 10 times a second), because a fast move blurs the fingers for a moment and must not drop the food. The fingers must also really move together: a relaxed hand rests
  * with thumb and index close, and must not grab things by itself. A hand that was first seen already
  * pinching has to keep its fingertips together for about half a second instead.
  */
@@ -97,18 +110,66 @@ export class PinchLatch {
     this.widest = -Infinity;
   }
 
-  sample(gap: number, curled: boolean) {
+  /** `dt` = seconds since the sample before. */
+  sample(gap: number, curled: boolean, dt = 1 / 15) {
     if (!this.closed) this.widest = Math.max(this.widest, Math.min(this.last, gap));
     this.last = gap;
-    this.touching = gap < 0.25 && !curled ? this.touching + 1 : Math.max(0, this.touching - 2);
-    const change = this.closed ? gap > (curled ? 0.6 : PINCH.open) : gap < PINCH.close && !curled && (this.widest - gap > 0.1 || this.touching > 8);
+    this.touching = gap < 0.25 && !curled ? this.touching + dt : Math.max(0, this.touching - dt * 2);
+    const change = this.closed ? gap > (curled ? 0.6 : PINCH.open) : gap < PINCH.close && !curled && (this.widest - gap > 0.1 || this.touching > 0.55);
     this.votes = change ? this.votes + 1 : 0;
-    if (this.votes >= (this.closed ? 3 : 2)) {
+    if (this.votes >= (this.closed && dt < 0.09 ? 3 : 2)) {
       this.closed = !this.closed;
       this.votes = 0;
       this.widest = -Infinity;
     }
     return this.closed;
+  }
+}
+
+/**
+ * Settles on one hand shape from many pictures: every picture is a vote, and old votes fade. A wrong
+ * reading now and then neither changes the shape nor starts the count again.
+ */
+export class ShapeVote {
+  shape: HandShape = 'none';
+  private readonly votes = new Map<HandShape, number>();
+
+  /** Adds one reading. `sure` = switch at once. Returns true when the shape changed. */
+  add(raw: HandShape, dt: number, sure = false) {
+    if (sure) this.votes.clear();
+    const k = sure ? 1 : 1 - Math.exp(-Math.min(0.1, dt) / 0.15);
+    for (const [shape, v] of this.votes) this.votes.set(shape, v * (1 - k));
+    const votes = (this.votes.get(raw) ?? 0) + k;
+    this.votes.set(raw, votes);
+    if (votes < 0.7 || raw === this.shape) return false;
+    this.shape = raw;
+    return true;
+  }
+
+  reset() {
+    this.votes.clear();
+    this.shape = 'none';
+  }
+}
+
+/**
+ * Spots a reading that can't be true: a hand doesn't double or halve its size, or fold up into a point,
+ * between two pictures. Two such readings in a row are believed (the child may have moved fast).
+ */
+export class HandCheck {
+  private size = NaN;
+  private doubted = false;
+
+  /** `size` = palm length in the picture, `span` = the longer side of the whole hand. */
+  accept(size: number, span: number) {
+    const odd = !(size > 0) || span < size * 0.8 || span > size * 4.5 || size > this.size * 1.8 || size < this.size / 1.8;
+    if (odd && !this.doubted) {
+      this.doubted = true;
+      return false;
+    }
+    this.doubted = false;
+    this.size = size;
+    return true;
   }
 }
 

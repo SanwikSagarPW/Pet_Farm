@@ -8,7 +8,7 @@
  *    recognised from the 21 landmarks and published in `handState` / 'ar-gesture' events,
  *    so the pet can hop onto an open palm, follow a pointing finger, do tricks, nap, etc.
  */
-import { classifyHand, dist, fingerBend, PINCH, PinchLatch, reachEdge, type HandShape } from './gestures';
+import { classifyHand, dist, fingerBend, PINCH, PinchLatch, reachEdge, ShapeVote, type HandShape } from './gestures';
 import { onFrame, ORDER } from '../frameLoop';
 import { viewport } from '../utils/screenRect';
 import { vision, type TrackedHand } from './vision';
@@ -86,11 +86,10 @@ export function startHandInput() {
   let downAt = { x: 0, y: 0, t: 0 };
   let moved = 0;
   let cx = NaN, cy = NaN;
-  // Shape recognition is debounced: a new shape must be seen for a few frames in a row.
-  let candidate: HandShape = 'none';
-  let candidateFor = 0;
-  let missed = false;
+  const vote = new ShapeVote();
   let lostAt = -Infinity;
+  /** Since when the fingers are outside the screen (0 = they aren't). */
+  let outside = 0;
   let firedShape: HandShape = 'none';
   const palmPrev = { x: NaN, y: NaN };
   // Wave: count left/right direction changes of an open hand.
@@ -105,13 +104,14 @@ export function startHandInput() {
     if (active) lostAt = performance.now();
     downEl = null;
     active = undefined;
+    outside = 0;
     latch.cancel();
-    vision.hurry = false;
     highlight(null);
     near.el = null;
     handCursor.visible = handCursor.pinching = handState.present = false;
-    handState.shape = candidate = firedShape = 'none';
-    handState.speed = handState.held = handState.still = candidateFor = 0;
+    vote.reset();
+    handState.shape = firedShape = 'none';
+    handState.speed = handState.held = handState.still = 0;
     palmPrev.x = cx = cy = NaN;
     wave.flips.length = wave.dir = 0;
     clap.far = -Infinity;
@@ -184,13 +184,15 @@ export function startHandInput() {
 
     const { x, y, tx, ty } = aim(h);
     if (x < -20 || y < -20 || x > viewport.width + 20 || y > viewport.height + 20) {
-      cancel();
+      // A held food waits a moment at the edge: one bad reading, or a hand coming right back, doesn't drop it.
+      outside ||= now;
+      if (!latch.closed || now - outside > 400) cancel();
       return;
     }
+    outside = 0;
     const indexCurled = h.world ? fingerBend(h.world, 0) > 2.1 : dist(h.pts[8], h.pts[0]) < dist(h.pts[6], h.pts[0]) * 0.95;
     const wasClosed = latch.closed;
-    const pinching = latch.sample(h.pinch, indexCurled);
-    vision.hurry = latch.pending;
+    const pinching = latch.sample(h.pinch, indexCurled, dt);
     // Opening fingers move the midpoint. Drop at the last held position, not the spread fingertips.
     if (!wasClosed || (pinching && !latch.pending)) steer(tx, ty);
     handCursor.visible = true;
@@ -234,16 +236,8 @@ export function startHandInput() {
     if (hover && raw !== 'peace' && raw !== 'thumbsUp') raw = 'none';
     // Thumb and index together with the other fingers up is a pinch, not a flat hand to hop on.
     if (raw === 'open' && h.pinch < PINCH.close) raw = 'none';
-    // One unreadable picture (blur, a finger hidden for a moment) doesn't start the count again.
-    const skip = raw === 'none' && candidate !== 'none' && !missed && !hover;
-    missed = skip;
-    if (raw === candidate || skip) candidateFor += dt;
-    else {
-      candidate = raw;
-      candidateFor = 0;
-    }
-    if ((candidateFor > 0.12 || pinching || (hover && raw === 'none')) && candidate !== handState.shape) {
-      handState.shape = candidate;
+    if (vote.add(raw, dt, pinching || (!!hover && raw === 'none'))) {
+      handState.shape = vote.shape;
       handState.held = 0;
     }
     handState.held += dt;

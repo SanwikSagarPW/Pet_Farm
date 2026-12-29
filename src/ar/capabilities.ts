@@ -64,7 +64,7 @@ export const MODE_INFO: Record<ARMode, { title: string; kid: string; honest: str
   surface: {
     title: 'Floor AR',
     kid: 'Point at the floor or a table and place your pet!',
-    honest: "Uses the phone's motion sensors – no picture to print. Your pet stays put when you turn the phone, but walking around isn't tracked. Pick Floor or Table for the best size.",
+    honest: "Follows many points on the floor with the camera and motion sensors – no picture to print. Works best on a floor with some pattern. Pick Floor or Table for the best size.",
   },
   camera: {
     title: 'Camera Play',

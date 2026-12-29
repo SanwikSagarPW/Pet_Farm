@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyHand, PINCH, pinchGap, PinchLatch, reachEdge, type P3 } from './gestures';
+import { classifyHand, HandCheck, PINCH, pinchGap, PinchLatch, reachEdge, ShapeVote, type P3 } from './gestures';
 
 /** Synthetic upright hand (wrist at the bottom), in px. */
 function hand(fingers: [boolean, boolean, boolean, boolean], thumb: 'tucked' | 'out' | 'up') {
@@ -40,7 +40,44 @@ describe('classifyHand', () => {
   });
 });
 
+describe('HandCheck', () => {
+  it('skips one impossible reading, but believes it when it stays', () => {
+    const c = new HandCheck();
+    expect(c.accept(50, 100)).toBe(true);
+    expect(c.accept(120, 240)).toBe(false);
+    expect(c.accept(52, 104)).toBe(true);
+    expect([c.accept(120, 240), c.accept(120, 240)]).toEqual([false, true]);
+  });
+
+  it('accepts hands in any pose and at any normal speed', () => {
+    const c = new HandCheck();
+    for (let size = 40; size < 200; size *= 1.3) expect(c.accept(size, size * 1.2)).toBe(true);
+  });
+});
+
+describe('ShapeVote', () => {
+  it('keeps a shape through wrong readings, and changes after a few that agree, at any rate', () => {
+    for (const dt of [1 / 10, 1 / 15, 1 / 30]) {
+      const v = new ShapeVote();
+      for (let i = 0; i < 12; i++) v.add('open', dt);
+      expect(v.shape).toBe('open');
+      for (let i = 0; i < 12; i++) v.add(i % 3 ? 'open' : 'fist', dt);
+      expect(v.shape).toBe('open');
+      let n = 0;
+      while (v.shape !== 'fist' && ++n < 20) v.add('fist', dt);
+      expect(n * dt).toBeLessThan(0.3);
+      expect(n).toBeGreaterThan(1);
+    }
+  });
+});
+
 describe('mobile hand controls', () => {
+  it('lets go equally fast on phones that look less often', () => {
+    const latch = new PinchLatch();
+    [0.7, 0.7, 0.1, 0.1].forEach((g) => latch.sample(g, false, 0.1));
+    expect([0.7, 0.7].map((g) => latch.sample(g, false, 0.1))).toEqual([true, false]);
+  });
+
   it('ignores curled fingers and single glitches on both sides of a pinch', () => {
     const latch = new PinchLatch();
     const sample = (gap: number) => latch.sample(gap, false);
@@ -158,6 +195,13 @@ describe('classifyHand with 3D landmarks', () => {
       const open = hand3d([true, true, true, true], 'out', tilt);
       expect(pinchGap(flat(open), open)).toBeGreaterThan(PINCH.open);
     }
+  });
+
+  it('sees a pinch with the finger pads, when the two tips cross', () => {
+    const w = hand3d([true, true, true, true], 'out');
+    w[4] = { x: w[8].x + 0.004, y: w[8].y - 0.022, z: 0 };
+    w[3] = { x: w[4].x - 0.02, y: w[4].y - 0.015, z: 0 };
+    expect(pinchGap(flat(w), w)).toBeLessThan(0.2);
   });
 
   it('is not fooled by fingers that are open towards the camera', () => {
