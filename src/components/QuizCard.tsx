@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { audio } from '../audio/AudioEngine';
 import type { Question } from '../game/types';
 import { Button } from './Button';
+import { BottomPanel } from './Fit';
 import { Icon } from './Icons';
 import { Thumb } from './Thumb';
 
@@ -17,14 +18,14 @@ export function QuizCard({ question, answer, onAnswer, onDone }: { question: Que
   }, [answered, correct, question.explain]);
 
   return (
-    <div data-ui className="panel pointer-events-auto sheet-in no-scrollbar max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-[2rem] p-5 pb-6 safe-bottom sm:rounded-[2rem]" role="dialog">
-      <div className="mb-1 flex items-center gap-2 text-sm font-black text-sky uppercase">
-        <Icon.Star size={18} /> Quick question
+    <BottomPanel data-ui role="dialog" className="quiz-layout">
+      <div>
+        <div className="mb-1 flex items-center gap-2 text-sm font-black text-sky uppercase">
+          <Icon.Star size={18} /> Quick question
+        </div>
+        <h2 className="text-2xl leading-tight font-black">{question.question}</h2>
       </div>
-      <div className="flex items-start gap-2">
-        <h2 className="flex-1 text-2xl leading-tight font-black">{question.question}</h2>
-      </div>
-      <div className="mt-4 flex flex-col gap-2.5">
+      <div className="quiz-options flex flex-col gap-2.5 short:gap-2">
         {question.options.map((o, i) => {
           const isRight = i === question.answer;
           const picked = answer === i;
@@ -38,7 +39,7 @@ export function QuizCard({ question, answer, onAnswer, onDone }: { question: Que
                 audio.play('tap');
                 onAnswer(i);
               }}
-              className={`press flex min-h-16 items-center gap-3 px-4 text-left text-xl font-extrabold ${style} ${picked && !isRight ? 'wiggle' : ''}`}
+              className={`press flex min-h-16 items-center short:min-h-14 gap-3 px-4 text-left text-xl font-extrabold ${style} ${picked && !isRight ? 'wiggle' : ''}`}
             >
               <span className="grid size-9 shrink-0 place-items-center rounded-full bg-gold font-display text-base text-cocoa">{LETTERS[i]}</span>
               {o.foodId && <Thumb kind="food" id={o.foodId} alt="" className="size-12" />}
@@ -49,16 +50,16 @@ export function QuizCard({ question, answer, onAnswer, onDone }: { question: Que
         })}
       </div>
       {answered && (
-        <div className="pop-in mt-4">
+        <div className="pop-in">
           <p className="rounded-3xl bg-gold/20 p-3 text-lg font-semibold">
             <b className="font-display font-black">{correct ? 'Yes! Well done! ' : 'Good try! '}</b>
             {question.explain}
           </p>
-          <Button className="mt-4 w-full" sound="reward" onClick={onDone} icon={<Icon.Star size={26} style={{ color: '#fff' }} />}>
+          <Button className="mt-4 w-full short:mt-3" sound="reward" onClick={onDone} icon={<Icon.Star size={26} style={{ color: '#fff' }} />}>
             See my stars
           </Button>
         </div>
       )}
-    </div>
+    </BottomPanel>
   );
 }

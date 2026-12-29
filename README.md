@@ -27,6 +27,7 @@ npm run build     # validates content, type-checks, builds to docs/
 npm run preview   # serve the production build
 npm test          # unit tests (feeding rules, learning, progress, hand controls, AR maths)
 npm run validate  # check all JSON content only
+npm run fit-check    # opens every screen at 14 sizes; fails if anything scrolls, is cut off, covered or too small
 npm run playthrough  # plays every pet in Edge/Chrome with a fake camera; fails on errors or too many draw calls
 ```
 
@@ -49,7 +50,7 @@ Pages serves those files directly; it does not compile the TypeScript. Do not ed
    finger together and open them again to put the food down, then pinch anywhere to feed. Or keep them
    together, carry the food to the bowl and let go.
 3. **Touch:** the first tap on a food puts it down, the next tap anywhere feeds it. You can also swipe food up and drop it in the ring.
-   Swipe sideways or use the arrows to see more foods. The gear opens the pet controls and trick tips.
+   Swipe sideways or use the arrows to turn to the next page of foods. The gear opens the pet controls and trick tips.
 4. Watch the pet react, answer a quick question and collect up to **3 stars**. Every 5 stars is a new level; **Awards** on the home screen shows what is left to do (`src/game/awards.ts`).
 
 ## AR modes (all free, no printed marker needed)
@@ -101,6 +102,9 @@ Run `npm run smooth-foods` after adding a food GLB: it rounds the shape and pack
 ```bash
 npx @gltf-transform/cli optimize in.glb out.glb --compress draco --texture-compress ktx2
 ```
+
+### Screens never scroll
+Everything fits on every screen, from 280 px wide phones to desktops. Wrap long content in `<BottomPanel>` or `<Fit>` (`src/components/Fit.tsx`): what is too tall is shown smaller. The food grid picks its own columns and sizes (`src/utils/fitGrid.ts`), and the food basket turns pages. Run `npm run fit-check` after changing a screen or adding longer texts.
 
 ### Images and sound
 - **Backdrops:** each pet's home behind the menus is a picture of a 3D set, in a tall and a wide shape (`public/assets/scenes`). The sets are in `scripts/backdrops`; run `npm run backdrops` after changing one (add `-- meadow --draft` for a quick look). `src/components/Backdrop.tsx` picks one by the animal's `home`. Colours, panels, tiles and buttons are defined in `src/styles/index.css`.

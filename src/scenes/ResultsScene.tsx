@@ -3,6 +3,7 @@ import { audio } from '../audio/AudioEngine';
 import { Backdrop } from '../components/Backdrop';
 import { Button } from '../components/Button';
 import { ClassBadge } from '../components/ClassBadge';
+import { Fit } from '../components/Fit';
 import { Icon } from '../components/Icons';
 import { StarRow } from '../components/StarRow';
 import { Thumb } from '../components/Thumb';
@@ -40,76 +41,76 @@ export function ResultsScene() {
   const tried = [...new Map(round.attempts.map((a) => [a.foodId, a])).values()];
 
   return (
-    <div className="room h-full"><Backdrop home={animal.home} /><div className="screen-in no-scrollbar flex h-full flex-col overflow-y-auto safe-top safe-bottom">
-      <div className="relative mx-auto h-[30vh] min-h-44 w-full max-w-md shrink-0">
-        <PetPreview animal={animal} mood="happy" cheer className="absolute inset-0" />
+    <div className="room h-full">
+      <Backdrop home={animal.home} />
+      <div className="screen-in mx-auto flex h-full max-w-[90rem] flex-col items-center safe-top safe-bottom wide:flex-row wide:gap-4 wide:px-4">
+        <div className="relative min-h-0 w-full max-w-2xl flex-1 wide:h-full wide:max-w-none">
+          <PetPreview animal={animal} mood="happy" cheer className="absolute inset-0" />
+        </div>
+        <Fit share={0.8} grow={440} className="w-full max-w-2xl wide:w-1/2 land:w-[60%]! land:max-w-xl!">
+          <div className="flex flex-col gap-3 px-4 short:gap-2 wide:px-0">
+            <h1 className="text-center text-3xl leading-tight font-black short:text-2xl [text-shadow:0_3px_0_#2b2358,0_0_14px_#2b2358]">{message}</h1>
+
+            <div className="panel rounded-[1.75rem] px-3 pt-4 pb-3 short:pt-2 short:pb-1.5">
+              <StarRow earned={earned} labels={['Fed a pet', 'Good food', 'Smart answer']} />
+            </div>
+
+            <div className="panel rounded-[1.75rem] p-4 short:px-3 short:py-2">
+              {tried.length > 0 && (
+                <ul aria-label="Foods you tried" className="mb-3 flex flex-wrap gap-2 short:mb-2 short:gap-1">
+                  {tried.map((a) => {
+                    const f = getFood(a.foodId);
+                    return (
+                      f && (
+                        <li key={a.foodId} className="inset flex items-center gap-1.5 rounded-full py-1 pr-1.5 pl-2 short:py-0.5">
+                          <Thumb kind="food" id={f.id} alt="" color={f.color} className="size-8" />
+                          <span className="font-display font-extrabold">{f.name}</span>
+                          <span className="short:hidden"><ClassBadge cls={a.cls} size="sm" /></span>
+                          <span className="hidden size-6 place-items-center short:grid"><span className="scale-[0.65]"><ClassBadge cls={a.cls} size="dot" /></span></span>
+                        </li>
+                      )
+                    );
+                  })}
+                </ul>
+              )}
+              {facts.length > 0 && (
+                <>
+                  <h2 className="mb-1 text-lg leading-tight font-black">You learned</h2>
+                  <ul className="flex flex-col gap-1.5">
+                    {facts.map((f, i) => (
+                      <li key={f} className={`flex gap-2 leading-snug font-semibold ${i > 1 ? 'tiny:hidden' : ''}`}>
+                        <Icon.Check size={20} className="text-leaf" />
+                        {f}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+
+            <div className="panel mx-auto flex w-fit justify-center gap-4 rounded-full px-4 py-1.5 text-sm font-bold short:hidden">
+              <span className="flex items-center gap-1">
+                <Icon.Star size={18} /> {progress.stars} total
+              </span>
+              <span>
+                {progress.foods.length}/{foods.length} foods
+              </span>
+              <span>
+                {progress.animals.length}/{animals.length} pets
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-3 pb-1.5 short:gap-2 land:flex-row land:gap-2">
+              <Button className="land:flex-1 land:px-3 land:text-lg" onClick={newRoundSamePet} sound="select">
+                Feed {animal.name} again
+              </Button>
+              <Button className="land:flex-1 land:px-3 land:text-lg" size="md" variant="secondary" onClick={choosePet}>
+                Choose another pet
+              </Button>
+            </div>
+          </div>
+        </Fit>
       </div>
-      <div className="mx-auto w-full max-w-md px-4">
-        <div className="flex items-center justify-center gap-2">
-          <h1 className="text-center text-3xl leading-tight font-black [text-shadow:0_3px_0_#2b2358,0_0_14px_#2b2358]">{message}</h1>
-        </div>
-
-        <div className="mt-3 panel rounded-[1.75rem] p-4">
-          <StarRow earned={earned} labels={['Fed a pet', 'Good food', 'Smart answer']} />
-        </div>
-
-        {tried.length > 0 && (
-          <section className="mt-3 panel rounded-[1.75rem] p-4">
-            <h2 className="mb-2 text-lg font-black">Foods you tried</h2>
-            <ul className="flex flex-col gap-2">
-              {tried.map((a) => {
-                const f = getFood(a.foodId);
-                return (
-                  f && (
-                    <li key={a.foodId} className="flex items-center gap-3">
-                      <Thumb kind="food" id={f.id} alt="" color={f.color} className="size-11" />
-                      <span className="flex-1 font-display text-lg font-extrabold">{f.name}</span>
-                      <ClassBadge cls={a.cls} size="sm" />
-                    </li>
-                  )
-                );
-              })}
-            </ul>
-          </section>
-        )}
-
-        {facts.length > 0 && (
-          <section className="mt-3 panel rounded-[1.75rem] p-4">
-            <h2 className="mb-2 text-lg font-black">You learned</h2>
-            <ul className="flex flex-col gap-2">
-              {facts.map((f) => (
-                <li key={f} className="flex gap-2 text-base font-semibold">
-                  <span className="mt-0.5 text-leaf">
-                    <Icon.Check size={20} />
-                  </span>
-                  {f}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        <div className="panel mx-auto mt-3 flex w-fit justify-center gap-4 rounded-full px-4 py-1.5 text-sm font-bold">
-          <span className="flex items-center gap-1">
-            <Icon.Star size={18} /> {progress.stars} total
-          </span>
-          <span>
-            {progress.foods.length}/{foods.length} foods
-          </span>
-          <span>
-            {progress.animals.length}/{animals.length} pets
-          </span>
-        </div>
-
-        <div className="mt-4 flex flex-col gap-3 pb-4">
-          <Button onClick={newRoundSamePet} sound="select">
-            Feed {animal.name} again
-          </Button>
-          <Button variant="secondary" onClick={choosePet}>
-            Choose another pet
-          </Button>
-        </div>
-      </div>
-    </div></div>
+    </div>
   );
 }

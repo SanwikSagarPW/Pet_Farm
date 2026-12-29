@@ -10,15 +10,20 @@ interface Props {
   animalId: string;
   selected: boolean;
   onSelect: (id: string) => void;
+  /** Picture and text size in px. */
+  thumb: number;
+  font: number;
 }
 
-export const FoodCard = memo(function FoodCard({ food, animalId, selected, onSelect }: Props) {
+export const FoodCard = memo(function FoodCard({ food, animalId, selected, onSelect, thumb, font }: Props) {
   const rule = getRule(animalId, food.id);
   return (
-    <button type="button" onClick={() => onSelect(food.id)} aria-pressed={selected} className={`press tile relative flex flex-col items-center p-1.5 pb-2.5 text-center ${selected ? 'tile-on' : ''}`}>
-      <Thumb kind="food" id={food.id} color={food.color} alt={food.name} className="size-22 sm:size-28" />
-      <span className="mt-1 text-lg leading-tight font-extrabold">{food.name}</span>
-      <span className="absolute top-1.5 right-1.5">
+    <button type="button" onClick={() => onSelect(food.id)} aria-pressed={selected} className={`press tile relative flex min-w-0 flex-col items-center justify-center text-center ${selected ? 'tile-on' : ''}`}>
+      <Thumb kind="food" id={food.id} color={food.color} alt={food.name} className="shrink-0" style={{ width: thumb, height: thumb }} />
+      <span className="font-extrabold" style={{ fontSize: font, lineHeight: 1.1 }}>
+        {food.name}
+      </span>
+      <span className="absolute top-0.5 right-0.5 origin-top-right" style={{ transform: `scale(${Math.min(1, Math.max(0.5, thumb / 95))})` }}>
         <ClassBadge cls={rule.class} size="dot" />
       </span>
       {selected && <SelectedBadge />}

@@ -8,7 +8,7 @@ export function SettingsSheet() {
   const close = () => openSettings(false);
   return (
     <Sheet title="Settings" onClose={close}>
-      <div className="flex flex-col gap-4">
+      <div className="grid gap-4 land:grid-cols-2 land:gap-3">
         <label className="inset rounded-3xl p-3">
           <span className="font-display font-extrabold">Music</span>
           <input className="w-full" type="range" min={0} max={1} step={0.1} value={settings.music} onChange={(e) => setSettings({ music: Number(e.target.value) })} aria-label="Music volume" />
@@ -19,7 +19,7 @@ export function SettingsSheet() {
         </label>
         <button
           type="button"
-          className="self-start text-sm font-bold text-mist underline underline-offset-4"
+          className="justify-self-start text-sm font-bold text-mist underline underline-offset-4"
           onClick={() => {
             if (!confirm('Start again? This clears all stars, awards and progress.')) return;
             const fresh = emptyProgress();
@@ -29,7 +29,7 @@ export function SettingsSheet() {
         >
           Reset progress
         </button>
-        <p className="text-xs text-mist">
+        <p className="text-xs text-mist land:col-span-2">
           {disclaimer} Nutrition values: USDA FoodData Central and Feedipedia. Progress is saved only on this device.
         </p>
       </div>

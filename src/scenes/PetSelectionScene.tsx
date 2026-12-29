@@ -35,7 +35,7 @@ export function PetSelectionScene() {
     <div className="room h-full">
       <Backdrop home={animal.home} />
       <div className="screen-in flex h-full flex-col safe-top safe-bottom">
-        <header className="mx-auto flex w-full max-w-4xl items-center justify-between px-4 side:max-w-none">
+        <header className="mx-auto flex w-full max-w-4xl items-center justify-between px-4 side:max-w-none land:justify-start land:gap-2">
           <Counter icon={<Icon.Star size={26} />} label={`${stars} stars`}>
             {stars}
           </Counter>
@@ -46,7 +46,7 @@ export function PetSelectionScene() {
 
         <div className="pet-layout mx-auto w-full max-w-lg side:max-w-5xl">
           <div className="pet-info px-3 text-center side:self-end side:pb-5 land:pb-3">
-            <Logo className="mx-auto -mt-2 h-34 short:-mt-7 short:h-22 side:mt-0 side:mb-3 side:h-36 land:hidden" />
+            <Logo className="mx-auto -mt-2 h-34 short:-mt-6 short:h-17 side:mt-0 side:mb-3 side:h-36 land:hidden" />
             <div className="panel pop-in mx-auto mt-1 w-fit max-w-full rounded-2xl px-5 py-1.5" key={animal.id}>
               <div className="flex items-center justify-center gap-2.5">
                 <h2 className="text-2xl leading-tight font-black short:text-xl">{animal.name}</h2>
@@ -55,7 +55,7 @@ export function PetSelectionScene() {
                   {animal.species}
                 </span>
               </div>
-              <p className="text-sm font-semibold text-mist">{animal.intro}</p>
+              <p className="text-sm font-semibold text-mist tiny:hidden">{animal.intro}</p>
             </div>
           </div>
 

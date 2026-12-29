@@ -9,7 +9,7 @@ export function AwardsSheet({ onClose }: { onClose: () => void }) {
   const { level, part } = getLevel(progress.stars);
   return (
     <Sheet title="Awards" onClose={onClose}>
-      <div className="inset mb-3 flex items-center gap-3 rounded-3xl p-3">
+      <div className="inset mb-3 flex items-center gap-3 rounded-3xl p-3 short:mb-2 short:py-2">
         <Icon.Star size={44} />
         <div className="flex-1">
           <div className="mb-1 flex justify-between font-display font-black">
@@ -19,11 +19,11 @@ export function AwardsSheet({ onClose }: { onClose: () => void }) {
           <Meter part={part} color="#ffb52e" label="Next level" />
         </div>
       </div>
-      <ul className="flex flex-col gap-2">
+      <ul className="grid gap-2 land:grid-cols-2">
         {getAwards(progress).map((a) => {
           const done = a.have >= a.goal;
           return (
-            <li key={a.id} className={`tile flex items-center gap-3 p-2.5 ${done ? 'tile-on' : ''}`}>
+            <li key={a.id} className={`tile flex items-center gap-3 p-2.5 short:p-1.5 ${done ? 'tile-on' : ''}`}>
               <span className={`grid size-12 shrink-0 place-items-center rounded-full ${done ? 'bg-gold text-cocoa' : 'inset text-line'}`}>
                 <Icon.Trophy size={28} />
               </span>

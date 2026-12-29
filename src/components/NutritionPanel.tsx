@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { disclaimer, getRule, sources } from '../game/content';
 import { formatAmount, getPowers, NUTRIENTS } from '../game/nutrition';
 import type { Animal, Food, NutrientKey } from '../game/types';
-import { ClassBadge } from './ClassBadge';
 
 // "A lot / Some / A little" per 100 g – simple words instead of numbers for children.
 const LEVELS: Partial<Record<NutrientKey, [number, number]>> = {
@@ -33,18 +32,8 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
   const src = sources[food.nutrition.source.id];
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-start gap-2">
-        <p className="flex-1 text-lg leading-snug font-semibold">{food.kidFact}</p>
-      </div>
-
-      {animal && rule && (
-        <div className="flex items-center gap-2 rounded-3xl inset p-3">
-          <ClassBadge cls={rule.class} />
-          <span className="text-sm font-semibold">for {animal.name}</span>
-        </div>
-      )}
-
+    <div className="flex flex-col gap-3 land:gap-2">
+      {!grownUps && <div className="grid gap-3 land:grid-cols-2">
       {powers.length > 0 && (
         <div>
           <h4 className="mb-1.5 text-sm font-black tracking-wide text-mist uppercase">Super powers</h4>
@@ -58,7 +47,7 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 content-start gap-2">
         {MAIN.map((m) => {
           const lv = level(m.key, v[m.key]);
           if (lv < 0) return null;
@@ -78,25 +67,24 @@ export function NutritionPanel({ food, animal }: { food: Food; animal?: Animal }
           );
         })}
       </div>
+      </div>}
 
       <button type="button" onClick={() => setGrownUps((g) => !g)} className="self-start text-sm font-bold text-mist underline underline-offset-4">
-        {grownUps ? 'Hide grown-up details' : 'For grown-ups: numbers & sources'}
+        {grownUps ? 'Back to the kids’ page' : 'For grown-ups: numbers & sources'}
       </button>
 
       {grownUps && (
         <div className="inset rounded-3xl p-3 text-sm">
           <p className="mb-2 font-semibold">{food.fact}</p>
-          <table className="w-full">
-            <caption className="mb-1 text-left text-xs text-mist">Per 100 g · Serving: {food.serving.text}</caption>
-            <tbody>
-              {(Object.entries(v) as [NutrientKey, number][]).map(([k, val]) => (
-                <tr key={k} className="border-t border-line/50">
-                  <td className="py-1">{NUTRIENTS[k]?.label ?? k}</td>
-                  <td className="py-1 text-right font-bold">{formatAmount(val, NUTRIENTS[k]?.unit ?? '')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <p className="mb-1 text-xs text-mist">Per 100 g · Serving: {food.serving.text}</p>
+          <dl className="grid grid-cols-2 gap-x-4 text-xs land:grid-cols-4">
+            {(Object.entries(v) as [NutrientKey, number][]).map(([k, val]) => (
+              <div key={k} className="flex justify-between gap-2 border-t border-line/50 py-0.5">
+                <dt>{NUTRIENTS[k]?.label ?? k}</dt>
+                <dd className="text-right font-bold whitespace-nowrap">{formatAmount(val, NUTRIENTS[k]?.unit ?? '')}</dd>
+              </div>
+            ))}
+          </dl>
           {food.nutrition.note && <p className="mt-2 text-xs text-mist">{food.nutrition.note}</p>}
           <p className="mt-2 text-xs text-mist">
             Source:{' '}

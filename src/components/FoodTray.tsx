@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { HAND_POINTER_ID } from '../ar/handInput';
 import { audio } from '../audio/AudioEngine';
 import { classInfo, foods, getRule } from '../game/content';
@@ -7,11 +7,14 @@ import { SelectedBadge } from './Tiles';
 import { Thumb } from './Thumb';
 import { Icon } from './Icons';
 
+/** Smallest width of a food, and the space between them (px). */
+const MIN_ITEM = 78, GAP = 8;
+
 /**
  * Horizontal food basket. First tap = put the food down, next tap = feed. Swipe UP from a food = drag it straight into
- * the 3D scene (swiping sideways still scrolls the basket).
+ * the 3D scene (swiping sideways turns the page).
  */
-const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSelect, disabled }: { id: string; name: string; color: string; selected: boolean; cls: keyof typeof classInfo; onSelect: (id: string) => void; disabled?: boolean }) {
+const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSelect, onSwipe, disabled, hidden }: { id: string; name: string; color: string; selected: boolean; cls: keyof typeof classInfo; onSelect: (id: string) => void; onSwipe: (by: 1 | -1) => void; disabled?: boolean; hidden: boolean }) {
   const start = useRef<{ x: number; y: number; pid: number } | null>(null);
   const dragged = useRef(false);
   return (
@@ -21,8 +24,8 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
       disabled={disabled}
       aria-label={`${name}. Tap to put it down, tap again to feed, or drag up.`}
       aria-pressed={selected}
-      style={{ touchAction: 'pan-x' }}
-      className={`press relative flex w-24 shrink-0 snap-center flex-col items-center tile px-1 pt-1 pb-1.5 ${selected ? 'tile-on' : ''}`}
+      style={{ touchAction: 'none' }}
+      className={`press relative min-w-0 flex-col items-center tile px-1 pt-1 pb-1.5 ${hidden ? 'hidden' : 'flex'} ${selected ? 'tile-on' : ''}`}
       onPointerDown={(e) => {
         if (!e.isPrimary || disabled) return;
         start.current = { x: e.clientX, y: e.clientY, pid: e.pointerId };
@@ -37,6 +40,9 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
         if (-dy > 24 && -dy > Math.abs(dx)) {
           dragged.current = true;
           dragBus.start(id, e.clientX, e.clientY, e.pointerId);
+        } else if (Math.abs(dx) > 40) {
+          dragged.current = true;
+          onSwipe(dx < 0 ? 1 : -1);
         }
       }}
       onPointerUp={(e) => {
@@ -64,25 +70,30 @@ const TrayItem = memo(function TrayItem({ id, name, color, selected, cls, onSele
 
 export function FoodTray({ animalId, selectedId, onSelect, disabled, status, ready }: { animalId: string; selectedId?: string; onSelect: (id: string) => void; disabled?: boolean; status: ReactNode; ready: boolean }) {
   const list = useRef<HTMLDivElement>(null);
-  const [ends, setEnds] = useState({ left: true, right: false });
-  useEffect(() => {
+  const [per, setPer] = useState(3);
+  /** A food on the page being shown, so turning the phone keeps that food in view. */
+  const [anchor, setAnchor] = useState(() => Math.max(0, foods.findIndex((f) => f.id === selectedId)));
+  const pages = Math.ceil(foods.length / per), page = Math.min(pages - 1, Math.floor(anchor / per));
+  useLayoutEffect(() => {
     const el = list.current!;
-    const update = () => setEnds({ left: el.scrollLeft < 2, right: el.scrollLeft + el.clientWidth >= el.scrollWidth - 2 });
-    el.querySelector('[aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    const update = () => setPer(Math.max(2, Math.floor((el.clientWidth + GAP) / (MIN_ITEM + GAP))));
+    update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
-    el.addEventListener('scroll', update);
-    return () => {
-      el.removeEventListener('scroll', update);
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, []);
+  const turn = useCallback((by: 1 | -1) => {
+    setAnchor((a) => {
+      const to = Math.floor(a / per) + by;
+      return to < 0 || to >= Math.ceil(foods.length / per) ? a : to * per;
+    });
+  }, [per]);
   const arrow = (dir: 'left' | 'right') => (
-    <button type="button" aria-label={dir === 'left' ? 'Previous foods' : 'More foods'} disabled={disabled || ends[dir]}
+    <button type="button" aria-label={dir === 'left' ? 'Previous foods' : 'More foods'} disabled={disabled || (dir === 'left' ? page === 0 : page === pages - 1)}
       className="press grid h-16 w-10 shrink-0 kicon place-items-center"
       onClick={() => {
-        const el = list.current!;
-        el.scrollBy({ left: (dir === 'left' ? -1 : 1) * Math.max(104, el.clientWidth - 100), behavior: 'smooth' });
+        audio.play('tap');
+        turn(dir === 'left' ? -1 : 1);
       }}>
       <Icon.Arrow dir={dir} />
     </button>
@@ -95,9 +106,9 @@ export function FoodTray({ animalId, selectedId, onSelect, disabled, status, rea
       </div>
       <div className={`panel flex items-center rounded-t-[1.75rem] border-b-0 px-1.5 pt-4 safe-bottom ${disabled ? 'opacity-60' : ''}`}>
       {arrow('left')}
-      <div ref={list} className="no-scrollbar flex min-w-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto p-2">
-        {foods.map((f) => (
-          <TrayItem key={f.id} id={f.id} name={f.name} color={f.color} cls={getRule(animalId, f.id).class} selected={f.id === selectedId} onSelect={onSelect} disabled={disabled} />
+      <div ref={list} className="mx-2 my-2 grid min-w-0 flex-1" style={{ gap: GAP, gridTemplateColumns: `repeat(${per}, minmax(0, 1fr))` }}>
+        {foods.map((f, i) => (
+          <TrayItem key={f.id} id={f.id} name={f.name} color={f.color} cls={getRule(animalId, f.id).class} selected={f.id === selectedId} onSelect={onSelect} onSwipe={turn} disabled={disabled} hidden={Math.floor(i / per) !== page} />
         ))}
       </div>
       {arrow('right')}

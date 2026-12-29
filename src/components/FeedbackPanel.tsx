@@ -3,6 +3,7 @@ import { audio } from '../audio/AudioEngine';
 import { classInfo } from '../game/content';
 import type { FeedOutcome } from '../game/FeedingSystem';
 import { Button } from './Button';
+import { BottomPanel } from './Fit';
 import { ClassBadge } from './ClassBadge';
 import { Thumb } from './Thumb';
 
@@ -15,7 +16,7 @@ export function FeedbackPanel({ outcome, onNext }: { outcome: FeedOutcome; onNex
 
   const color = classInfo[outcome.cls].color;
   return (
-    <div data-ui className="panel pointer-events-auto sheet-in no-scrollbar max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-[2rem] p-5 pb-6 safe-bottom sm:rounded-[2rem]" role="dialog" aria-live="polite">
+    <BottomPanel data-ui role="dialog" aria-live="polite">
       <div className="flex items-center gap-3">
         <div className="tile grid size-20 shrink-0 place-items-center" style={{ borderColor: color }}>
           <Thumb kind="food" id={outcome.food.id} color={outcome.food.color} alt={outcome.food.name} className={`size-16 ${outcome.tone === 'warning' ? 'wiggle' : ''}`} />
@@ -31,9 +32,9 @@ export function FeedbackPanel({ outcome, onNext }: { outcome: FeedOutcome; onNex
         <span className="font-display font-black">{outcome.animal.name}:</span> “{outcome.rule.say}”
       </p>
       <p className="mt-2 text-sm text-mist">{outcome.rule.why}</p>
-      <Button className="mt-4 w-full" variant={outcome.eaten ? 'primary' : 'coral'} onClick={onNext}>
+      <Button className="mt-4 w-full land:mt-2" variant={outcome.eaten ? 'primary' : 'coral'} onClick={onNext}>
         {outcome.eaten ? 'Next' : 'Try another food'}
       </Button>
-    </div>
+    </BottomPanel>
   );
 }

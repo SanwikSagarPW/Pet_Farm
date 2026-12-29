@@ -314,7 +314,7 @@ export function FeedingScene() {
             </IconButton>
           )}
         </header>
-        {hudOn && <MoodBar className="pointer-events-none mx-auto mt-2 land:hidden" />}
+        {hudOn && <MoodBar className="pointer-events-none mx-auto mt-2 max-w-[94%] land:hidden" />}
 
         {!inAR && ar.status !== 'starting' && (
           <div className="pointer-events-auto pop-in mx-auto mt-6 flex max-w-sm flex-col items-center gap-3 panel rounded-3xl p-6 text-center">
@@ -396,7 +396,7 @@ export function FeedingScene() {
         )}
 
         {playing && controls && !ar.carry && (
-          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 grid -translate-y-1/2 grid-cols-2 gap-1.5 panel rounded-3xl p-2 ${ar.mode === 'camera' ? 'land:grid-cols-5' : 'land:grid-cols-6'}`}>
+          <div data-ui className={`pointer-events-auto absolute top-1/2 right-3 z-10 grid -translate-y-1/2 grid-cols-2 gap-1.5 short:top-17 short:translate-y-0 short:grid-cols-3 panel rounded-3xl p-2 ${ar.mode === 'camera' ? 'land:grid-cols-5' : 'land:grid-cols-6'}`}>
                 <IconButton label="Turn left" className="size-12!" onClick={() => useAR.getState().set({ rotation: ar.rotation - 30 })}>
                   <Icon.Rotate style={{ transform: 'scaleX(-1)' }} />
                 </IconButton>
@@ -439,7 +439,7 @@ export function FeedingScene() {
         )}
 
         {showFeedback || showQuiz ? (
-          <div className="pointer-events-none flex justify-center">
+          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-end">
             {showFeedback && round.outcome && <FeedbackPanel outcome={round.outcome} onNext={closeFeedback} />}
             {showQuiz && round.question && <QuizCard question={round.question} answer={round.answer} onAnswer={answerQuiz} onDone={finishRound} />}
           </div>

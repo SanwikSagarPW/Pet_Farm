@@ -7,12 +7,26 @@
 @import '@fontsource/nunito-sans/latin-600.css';
 @import '@fontsource/nunito-sans/latin-700.css';
 @source not "../../docs";
+@source not "../../scripts";
 
-/* Short screens (small phones, any phone in landscape) and landscape phones. */
-@custom-variant short (@media (max-height: 600px));
+/* Small screens (small phones, any phone in landscape), the very smallest ones, and landscape phones. */
+@custom-variant short {
+  @media (max-height: 600px), (max-width: 340px) {
+    @slot;
+  }
+}
+@custom-variant tiny {
+  @media (orientation: portrait) and (max-height: 520px), (orientation: landscape) and (max-height: 340px) {
+    @slot;
+  }
+}
 @custom-variant land (@media (orientation: landscape) and (max-height: 600px));
 /* Any wide screen without much height, laptops too: the pet picker goes side by side. */
+@custom-variant wide (@media (orientation: landscape));
 @custom-variant side (@media (orientation: landscape) and (max-height: 860px));
+
+/* Room for a card in the middle of the screen instead of a sheet at the bottom. */
+@custom-variant roomy (@media (min-width: 640px) and (min-height: 601px));
 
 @theme {
   --color-leaf: #6fdc7f;
@@ -36,6 +50,7 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden; /* every screen fits: nothing scrolls */
 }
 
 /* Full-screen height that ignores mobile browser toolbars (dvh), with a fallback for older browsers. */
@@ -135,13 +150,6 @@ button[data-hand-hover] {
   padding-right: max(4px, env(safe-area-inset-right));
 }
 
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
-  scrollbar-width: none;
-}
-
 @keyframes screen-in {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: none; }
@@ -167,6 +175,10 @@ button[data-hand-hover] {
   100% { transform: scale(1) rotate(0); }
 }
 .star-pop { animation: star-pop 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+.star-glow {
+  filter: drop-shadow(0 3px 0 #b8640f) drop-shadow(0 0 12px rgba(255, 201, 60, 0.75));
+}
 
 @keyframes wiggle {
   0%, 100% { transform: rotate(0); }
@@ -253,13 +265,6 @@ input[type='range']::-moz-range-thumb {
   box-shadow: 0 3px 8px rgba(20, 14, 52, 0.4);
 }
 
-/* Momentum scrolling that doesn't drag the whole page along. */
-.smooth-scroll {
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-}
-
 /* Pet picker: stacked on portrait screens, side by side on wide ones. */
 .pet-layout {
   display: grid;
@@ -280,4 +285,18 @@ input[type='range']::-moz-range-thumb {
     grid-template-areas: 'pet info' 'pet cards' 'pet btn';
     column-gap: 1rem;
   }
+}
+
+/* Quiz: question, answers and explanation in one column; answers on the right on landscape phones. */
+.quiz-layout {
+  display: grid;
+  gap: 1rem;
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  .quiz-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 0.75rem 1rem;
+  }
+  .quiz-options { grid-column: 2; grid-row: 1 / span 2; }
 }
