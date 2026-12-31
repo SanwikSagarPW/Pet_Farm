@@ -11,13 +11,15 @@ export interface Progress {
 export interface Settings {
   music: number;
   sfx: number;
+  /** The how-to-play pictures were shown (or skipped). */
+  tutorialSeen: boolean;
 }
 
 const PROGRESS_KEY = 'feedlearn.progress.v1';
 const SETTINGS_KEY = 'feedlearn.settings.v1';
 
 export const emptyProgress = (): Progress => ({ version: 1, animals: [], foods: [], facts: [], challenges: 0, stars: 0, recentQuestions: [] });
-export const defaultSettings = (): Settings => ({ music: 0.4, sfx: 0.8 });
+export const defaultSettings = (): Settings => ({ music: 0.4, sfx: 0.8, tutorialSeen: false });
 
 function storage(): Storage | null {
   try {

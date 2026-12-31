@@ -12,6 +12,7 @@
     "validate": "node scripts/validate-content.mjs",
     "fit-check": "node scripts/fit-check.mjs",
     "backdrops": "node scripts/render-backdrops.mjs",
+    "hands": "node scripts/render-hands.mjs",
     "smooth-foods": "node scripts/smooth-foods.mjs"
   },
   "devDependencies": {

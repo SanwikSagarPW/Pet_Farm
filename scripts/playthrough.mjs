@@ -50,6 +50,7 @@ try {
     page.on('pageerror', (e) => problems.push(`${pet.short}: ${e.message}`));
     // Counts what is drawn on the canvases that are on the page (not the hidden card renderer).
     await page.addInitScript(() => {
+      localStorage.setItem('feedlearn.settings.v1', JSON.stringify({ tutorialSeen: true }));
       const n = (window.__n = { draws: 0, pictures: 0 });
       const gl = WebGL2RenderingContext.prototype;
       for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'clear']) {

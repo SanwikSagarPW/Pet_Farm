@@ -63,7 +63,20 @@ try {
     })()`);
 
     await page.goto(`${server.resolvedUrls.local[0]}?quality=low`);
+    // New players start with the tutorial.
+    await button('Next').waitFor();
+    for (let n = 1; ; n++) {
+      await page.waitForTimeout(700);
+      await check(`tutorial${n}`);
+      if (await button("Let's play!").count()) break;
+      await button('Next').click();
+    }
+    await button("Let's play!").click();
     await button('Play').waitFor();
+    await page.reload();
+    await button('Play').waitFor(); // it opens by itself only once
+    await button('Help').click();
+    await button('Skip').click();
     await set((g) => g.getState().selectAnimal('cat')); // the longest greeting
     await check('home');
     await button('Awards').click();

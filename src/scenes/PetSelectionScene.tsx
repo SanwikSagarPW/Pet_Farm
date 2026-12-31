@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { AwardsSheet } from '../components/AwardsSheet';
 import { Backdrop } from '../components/Backdrop';
 import { Button, IconButton } from '../components/Button';
 import { Icon } from '../components/Icons';
+import { LoadingScreen } from '../components/LoadingScreen';
 import { Logo } from '../components/Logo';
 import { PetCard } from '../components/PetCard';
 import { Counter } from '../components/Tiles';
@@ -10,6 +11,8 @@ import { audio } from '../audio/AudioEngine';
 import { animals, foods, getAnimal } from '../game/content';
 import { useGame } from '../game/store';
 import { PetPreview } from '../three/PetPreview';
+
+const TutorialScene = lazy(() => import('./TutorialScene').then((m) => ({ default: m.TutorialScene })));
 
 export function PetSelectionScene() {
   const animalId = useGame((s) => s.animalId);
@@ -19,14 +22,34 @@ export function PetSelectionScene() {
   const found = useGame((s) => s.progress.foods.length);
   const settingsOpen = useGame((s) => s.settingsOpen);
   const openSettings = useGame((s) => s.openSettings);
+  const setSettings = useGame((s) => s.setSettings);
   const [awardsOpen, setAwardsOpen] = useState(false);
+  // Opens by itself for new players only, not for children who already finished a game.
+  const [helpOpen, setHelpOpen] = useState(() => {
+    const { settings, progress } = useGame.getState();
+    return !settings.tutorialSeen && !progress.challenges;
+  });
   // A pet is always on show, but it only counts as picked (and starts the big downloads) once the child does something.
   const animal = getAnimal(animalId ?? '') ?? animals[0];
 
   const step = (by: number) => selectAnimal(animals[(animals.indexOf(animal) + by + animals.length) % animals.length].id);
 
+  if (helpOpen)
+    return (
+      <Suspense fallback={<LoadingScreen />}>
+        <TutorialScene
+          animal={animal}
+          onDone={() => {
+            setSettings({ tutorialSeen: true });
+            setHelpOpen(false);
+          }}
+        />
+      </Suspense>
+    );
+
   const tabs = [
     { label: 'Home', icon: Icon.Home, active: !awardsOpen && !settingsOpen, open: () => undefined },
+    { label: 'Help', icon: Icon.Help, active: false, open: () => setHelpOpen(true) },
     { label: 'Awards', icon: Icon.Trophy, active: awardsOpen, open: () => setAwardsOpen(true) },
     { label: 'Settings', icon: Icon.Gear, active: settingsOpen, open: () => openSettings(true) },
   ];
@@ -91,7 +114,7 @@ export function PetSelectionScene() {
         </div>
 
         <nav aria-label="Main" className="mx-auto mt-4 w-full max-w-md px-4 short:mt-2.5">
-          <div className="panel grid grid-cols-3 rounded-3xl">
+          <div className="panel grid grid-cols-4 rounded-3xl">
             {tabs.map((t) => (
               <button
                 key={t.label}

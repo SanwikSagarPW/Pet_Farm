@@ -2,6 +2,7 @@ import { useAR } from '../ar/arStore';
 import { getLevel } from '../game/awards';
 import { useGame } from '../game/store';
 import type { Animal } from '../game/types';
+import { Icon } from './Icons';
 import { Meter } from './Tiles';
 import { Thumb } from './Thumb';
 
@@ -22,21 +23,24 @@ export function PetBadge({ animal }: { animal: Animal }) {
 }
 
 /** How the pet feels, from what is happening in this round. */
-function useMood(): { face: string; word: string; part: number; color: string } {
+function useMood(): { icon: keyof typeof Icon; word: string; part: number; color: string } {
   const carrying = useAR((s) => !!s.carry);
   const outcome = useGame((s) => s.round.outcome);
   const reactionDone = useGame((s) => s.reactionDone);
-  if (carrying) return { face: '🤩', word: 'Excited', part: 0.75, color: '#ffc53d' };
-  if (outcome && !reactionDone) return { face: '😮', word: 'Tasting', part: 0.75, color: '#ffc53d' };
-  if (outcome?.eaten) return { face: '😄', word: 'Happy', part: 1, color: '#79d96f' };
-  return { face: '😋', word: 'Hungry', part: 0.4, color: '#ff9a5c' };
+  if (carrying) return { icon: 'Star', word: 'Excited', part: 0.75, color: '#ffc53d' };
+  if (outcome && !reactionDone) return { icon: 'Cutlery', word: 'Tasting', part: 0.75, color: '#ffc53d' };
+  if (outcome?.eaten) return { icon: 'Love', word: 'Happy', part: 1, color: '#79d96f' };
+  return { icon: 'Bowl', word: 'Hungry', part: 0.4, color: '#ff9a5c' };
 }
 
 export function MoodBar({ className = '' }: { className?: string }) {
   const mood = useMood();
+  const MoodIcon = Icon[mood.icon];
   return (
     <div className={`panel flex w-64 items-center gap-2 rounded-full py-1 pr-4 pl-1.5 ${className}`}>
-      <span aria-hidden className="text-[1.7rem] leading-none">{mood.face}</span>
+      <span aria-hidden className="grid size-8 place-items-center rounded-full text-cocoa" style={{ background: mood.color }}>
+        <MoodIcon size={20} style={{ color: 'currentColor' }} />
+      </span>
       <div className="flex-1">
         <div className="flex justify-between font-display text-sm leading-tight font-extrabold">
           <span>Mood</span>

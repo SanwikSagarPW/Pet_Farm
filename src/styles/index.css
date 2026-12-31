@@ -195,6 +195,204 @@ button[data-hand-hover] {
 }
 .drag-hint { animation: drag-hint 2.2s ease-in-out infinite; }
 
+/* Tutorial pictures (TutorialPictures.tsx). All share one 7 s clock (LOOP_MS): first tap at 30%, second at 65%. */
+.tour-hand { transform: translate(calc(var(--u) * var(--bx)), calc(var(--u) * var(--by))); }
+.tour-ripple,
+.tour-until-a,
+.tour-until-b { opacity: 0; }
+.tour-burst { opacity: 0; }
+.tour-shadow { transform: translate(5%, 7%); }
+@media (prefers-reduced-motion: no-preference) {
+  .tour-hand { animation: tour-hand 7s ease-in-out infinite; }
+  .tour-tap { animation: tour-tap 7s ease-in-out infinite; }
+  .tour-ripple { animation: tour-ripple 7s linear infinite; }
+  .tour-once .tour-tap { animation-name: tour-tap-once; }
+  .tour-once .tour-ripple { animation-name: tour-ripple-once; }
+  .tour-sway { animation: tour-sway 7s ease-in-out infinite; }
+  .tour-burst { animation: tour-burst 7s ease-out infinite; }
+  .tour-grab { animation: tour-grab 7s ease-in-out infinite; }
+  .tour-shadow { animation: tour-shadow 7s ease-in-out infinite; }
+  .tour-once .tour-shadow { animation-name: tour-shadow-once; }
+  .tour-pinch { animation: tour-pinch 7s steps(9) infinite; }
+  .tour-dot { animation: tour-dot 7s linear infinite; }
+  .tour-slow .tour-pinch { animation-name: tour-pinch-slow; }
+  .tour-slow .tour-dot { animation-name: tour-dot-slow; }
+  .tour-slow .tour-burst { animation-name: tour-burst-slow; }
+  .tour-slow .tour-sway { animation-name: tour-sway-slow; }
+  .tour-child { animation: tour-child 7s infinite; }
+  .tour-beam { animation: tour-beam 1.2s ease-in-out infinite; }
+  .tour-until-a { animation: tour-until-a 7s linear infinite; }
+  .tour-until-b { animation: tour-until-b 7s linear infinite; }
+  .tour-late { animation: tour-late 7s linear infinite; }
+  .tour-on-a { animation: tour-on-a 7s ease-out infinite; }
+  .tour-on-b { animation: tour-on-b 7s ease-out infinite; }
+  .tour-press-b { animation: tour-press-b 7s ease-in-out infinite; }
+  .tour-food { animation: tour-food 7s ease-in-out infinite; }
+  .tour-heart { animation: tour-heart 7s ease-out infinite; }
+  .tour-hop { animation: tour-hop 7s ease-in-out infinite; }
+  .tour-ring { animation: tour-ring 1.2s ease-in-out infinite; }
+}
+@keyframes tour-hand {
+  0% { opacity: 0; transform: translate(calc(var(--u) * 290), calc(var(--u) * 215)); }
+  8% { opacity: 1; }
+  25%, 42% { transform: translate(calc(var(--u) * var(--ax)), calc(var(--u) * var(--ay))); }
+  58%, 90% { opacity: 1; transform: translate(calc(var(--u) * var(--bx)), calc(var(--u) * var(--by))); }
+  98%, 100% { opacity: 0; transform: translate(calc(var(--u) * var(--bx)), calc(var(--u) * var(--by))); }
+}
+@keyframes tour-tap {
+  0%, 20%, 42%, 55%, 77%, 100% { transform: rotate(0deg) scale(1); }
+  26%, 61% { transform: rotate(7deg) scale(1.08); }
+  30%, 65% { transform: rotate(-3deg) scale(0.86); }
+  35%, 70% { transform: rotate(2deg) scale(1.04); }
+}
+@keyframes tour-tap-once {
+  0%, 55%, 77%, 100% { transform: rotate(0deg) scale(1); }
+  61% { transform: rotate(7deg) scale(1.08); }
+  65% { transform: rotate(-3deg) scale(0.86); }
+  70% { transform: rotate(2deg) scale(1.04); }
+}
+@keyframes tour-ripple {
+  0%, 29%, 43%, 64%, 78%, 100% { opacity: 0; transform: scale(0.3); }
+  30%, 65% { opacity: 1; transform: scale(0.3); }
+  42%, 77% { opacity: 0; transform: scale(1.5); }
+}
+@keyframes tour-ripple-once {
+  0%, 64%, 78%, 100% { opacity: 0; transform: scale(0.3); }
+  65% { opacity: 1; transform: scale(0.3); }
+  77% { opacity: 0; transform: scale(1.5); }
+}
+@keyframes tour-sway {
+  0%, 100% { transform: rotate(8deg); }
+  25%, 36% { transform: rotate(-2deg); }
+  47% { transform: rotate(5deg); }
+  60%, 72% { transform: rotate(-2deg); }
+  85% { transform: rotate(2deg); }
+}
+@keyframes tour-burst {
+  0%, 28.5%, 38%, 63.5%, 73%, 100% { opacity: 0; transform: scale(0.4); }
+  29%, 64% { opacity: 1; transform: scale(0.4); }
+  34%, 69% { opacity: 1; transform: scale(1); }
+  37%, 72% { opacity: 0; transform: scale(1.35); }
+}
+@keyframes tour-grab {
+  0%, 27%, 44%, 100% { transform: scale(1); }
+  30% { transform: scale(1.12, 0.8); }
+  35% { transform: scale(0.9, 1.15); }
+  39% { transform: scale(1.05, 0.95); }
+}
+@keyframes tour-shadow {
+  0%, 24%, 37%, 59%, 72%, 100% { transform: translate(9%, 12%); }
+  30%, 65% { transform: translate(2%, 2%) scale(0.86); }
+}
+@keyframes tour-shadow-once {
+  0%, 59%, 72%, 100% { transform: translate(9%, 12%); }
+  65% { transform: translate(2%, 2%) scale(0.86); }
+}
+/* The picture strip: 0% is the open hand, 100% the pinch. */
+@keyframes tour-pinch {
+  0%, 22% { background-position: 0 0; }
+  29%, 34% { background-position: 0 100%; }
+  41%, 57% { background-position: 0 0; }
+  64%, 69% { background-position: 0 100%; }
+  76%, 100% { background-position: 0 0; }
+}
+@keyframes tour-dot {
+  0%, 22%, 41%, 57%, 76%, 100% { background-color: #fff; transform: translate(calc(var(--u) * var(--ox)), calc(var(--u) * var(--oy))); }
+  28%, 35%, 63%, 70% { background-color: #fff; }
+  29%, 34%, 64%, 69% { background-color: #4fc77c; transform: translate(0, 0); }
+}
+@keyframes tour-pinch-slow {
+  0%, 42% { background-position: 0 0; }
+  54%, 88% { background-position: 0 100%; }
+  97%, 100% { background-position: 0 0; }
+}
+@keyframes tour-dot-slow {
+  0%, 42%, 97%, 100% { background-color: #fff; transform: translate(calc(var(--u) * var(--ox)), calc(var(--u) * var(--oy))); }
+  53%, 89% { background-color: #fff; }
+  54%, 88% { background-color: #4fc77c; transform: translate(0, 0); }
+}
+@keyframes tour-burst-slow {
+  0%, 53.5%, 66%, 100% { opacity: 0; transform: scale(0.4); }
+  54% { opacity: 1; transform: scale(0.4); }
+  61% { opacity: 1; transform: scale(1); }
+  65% { opacity: 0; transform: scale(1.35); }
+}
+@keyframes tour-sway-slow {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+/* 20 pictures: the arm goes up in the first 16 (78.947%), the fingers close in the last 4. */
+@keyframes tour-child {
+  0% { background-position: 0 0; }
+  26% { background-position: 0 0; animation-timing-function: steps(15); }
+  44% { background-position: 0 78.947%; }
+  56% { background-position: 0 78.947%; animation-timing-function: steps(4); }
+  61% { background-position: 0 100%; }
+  70% { background-position: 0 100%; animation-timing-function: steps(4); }
+  75% { background-position: 0 78.947%; }
+  80% { background-position: 0 78.947%; animation-timing-function: steps(4); }
+  85% { background-position: 0 100%; }
+  93% { background-position: 0 100%; animation-timing-function: steps(19); }
+  100% { background-position: 0 0; }
+}
+@keyframes tour-beam {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+@keyframes tour-until-a {
+  0%, 32% { opacity: 1; }
+  35%, 100% { opacity: 0; }
+}
+@keyframes tour-until-b {
+  0%, 66% { opacity: 1; }
+  69%, 100% { opacity: 0; }
+}
+@keyframes tour-late {
+  0%, 35% { opacity: 0; }
+  40%, 95% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes tour-on-a {
+  0%, 30% { opacity: 0; transform: scale(0.8); }
+  34% { opacity: 1; transform: scale(1.06); }
+  37%, 94% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
+}
+@keyframes tour-on-b {
+  0%, 66% { opacity: 0; transform: scale(0.4); }
+  72% { opacity: 1; transform: scale(1.12); }
+  76%, 94% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
+}
+@keyframes tour-press-b {
+  0%, 62%, 70%, 100% { transform: scale(1); }
+  65% { transform: scale(0.92); }
+}
+/* From its card, to the ground (where it rests), to the bowl. */
+@keyframes tour-food {
+  0%, 30% { opacity: 0; transform: translate(calc(var(--u) * -32), calc(var(--u) * 72)); }
+  31% { opacity: 1; transform: translate(calc(var(--u) * -32), calc(var(--u) * 72)); }
+  36% { transform: translate(calc(var(--u) * -14), calc(var(--u) * -14)); }
+  41%, 66% { opacity: 1; transform: translate(0, 0); }
+  71% { transform: translate(calc(var(--u) * 46), calc(var(--u) * -46)); }
+  77% { opacity: 1; transform: translate(calc(var(--u) * 86), calc(var(--u) * 6)) scale(0.9); }
+  88% { opacity: 1; transform: translate(calc(var(--u) * 86), calc(var(--u) * 10)) scale(0.6); }
+  93%, 100% { opacity: 0; transform: translate(calc(var(--u) * 86), calc(var(--u) * 12)) scale(0.3); }
+}
+@keyframes tour-heart {
+  0%, 78% { opacity: 0; transform: translateY(60%) scale(0.4); }
+  84%, 94% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-40%) scale(1); }
+}
+@keyframes tour-hop {
+  0%, 77%, 84%, 91%, 100% { transform: translateY(0); }
+  80.5%, 87.5% { transform: translateY(-9%); }
+}
+@keyframes tour-ring {
+  0%, 100% { stroke-opacity: 1; }
+  50% { stroke-opacity: 0.45; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .screen-in, .sheet-in, .pop-in, .star-pop, .wiggle, .drag-hint { animation: none; }
 }

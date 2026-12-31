@@ -1,4 +1,4 @@
-# Feed & Learn 🥕🐰
+# Feed & Learn
 
 A light, free, cross-platform **WebAR** game for children aged 6–12. Pick a pet, learn what is
 in each food, drag food into the bowl, see how the pet reacts and answer a quick question.
@@ -44,6 +44,10 @@ and the entire regenerated `docs/` folder together (including deleted bundles) a
 Pages serves those files directly; it does not compile the TypeScript. Do not edit `docs/` by hand.
 
 ## How to play
+
+The game teaches this itself: an animated picture guide (`src/scenes/TutorialScene.tsx`) opens the first time, and later from **Help** on the home screen.
+Its pictures use the real pets, foods and badges, so new content appears there too. The 3D hands come from `scripts/render-hands.mjs` (`npm run hands`): a new pose is a few joint angles there.
+The game shows no emoji: use `HandIcon` for hand signs and `Icon` for the rest.
 
 1. **Pick a pet** with the arrows or the cards, press **Play**, then tap foods to learn about them or go straight to the pet.
 2. **Hand play:** aim the ring at a basket card. When it has a blue outline, pinch thumb and index

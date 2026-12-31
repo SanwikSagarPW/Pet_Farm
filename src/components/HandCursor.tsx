@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react';
 import { handCursor, handState } from '../ar/handInput';
 import { onFrame, ORDER } from '../frameLoop';
 import { reducedMotion } from '../utils/reducedMotion';
+import { HandIcon } from './HandIcon';
 
-const poseIcons = { open: '✋', point: '👉', thumbsUp: '👍', peace: '✌️', fist: '✊', none: '', pinch: '' };
+const POSES = ['open', 'point', 'thumbsUp', 'peace', 'fist'] as const;
 /** Thumb and index do the work, so they stand out. */
 const TIP_SIZE = [18, 18, 10, 10, 10];
 const WHITE = '#fff', GOLD = '#ffc53d', GREEN = '#4fc77c';
@@ -12,7 +13,7 @@ const WHITE = '#fff', GOLD = '#ffc53d', GREEN = '#4fc77c';
 export function HandCursor() {
   const ring = useRef<HTMLDivElement>(null);
   const pulse = useRef<HTMLDivElement>(null);
-  const icon = useRef<HTMLSpanElement>(null);
+  const icons = useRef<(HTMLSpanElement | null)[]>([]);
   const line = useRef<HTMLDivElement>(null);
   const tips = useRef<(HTMLDivElement | null)[]>([]);
   useEffect(() => {
@@ -20,6 +21,7 @@ export function HandCursor() {
     let fade = 0;
     let color = '';
     let pinched = false;
+    let shownPose = '';
     return onFrame(ORDER.cursor, (_, dt) => {
       const r = ring.current;
       const c = handCursor;
@@ -41,8 +43,11 @@ export function HandCursor() {
       if (c.pinching && !pinched && !reducedMotion())
         pulse.current?.animate?.([{ transform: 'scale(1)', opacity: 0.9 }, { transform: 'scale(1.9)', opacity: 0 }], { duration: 280, easing: 'ease-out' });
       pinched = c.pinching;
-      const pose = c.pinching ? '' : poseIcons[handState.shape];
-      if (icon.current && icon.current.textContent !== pose) icon.current.textContent = pose;
+      const pose = c.pinching ? 'pinch' : handState.shape;
+      if (pose !== shownPose) {
+        shownPose = pose;
+        POSES.forEach((p, i) => icons.current[i]?.classList.toggle('hidden', p !== pose));
+      }
 
       at.forEach((p, i) => {
         const t = tips.current[i], to = c.tips[i];
@@ -66,7 +71,11 @@ export function HandCursor() {
       <div ref={line} className="absolute top-0 left-0 h-1 w-[100px] origin-left bg-white opacity-0 shadow-[0_0_0_2px_#174578]" />
       <div ref={ring} className="absolute top-0 left-0 size-14 rounded-full border-4 border-white opacity-0 shadow-[0_0_0_2px_#174578,0_3px_10px_#0005]">
         <div ref={pulse} className="absolute -inset-1 rounded-full border-4 border-leaf opacity-0" />
-        <span ref={icon} className="absolute -top-5 -right-4 rounded-full bg-panel p-1 text-lg leading-none shadow-pop empty:hidden" />
+        {POSES.map((p, i) => (
+          <span key={p} ref={(el) => void (icons.current[i] = el)} className="absolute -top-5 -right-4 hidden rounded-full bg-panel p-1 shadow-pop">
+            <HandIcon pose={p} size={24} />
+          </span>
+        ))}
       </div>
       {TIP_SIZE.map((size, i) => (
         <div key={i} ref={(el) => void (tips.current[i] = el)} style={{ width: size, height: size }} className="absolute top-0 left-0 rounded-full bg-white opacity-0 shadow-[0_0_0_2px_#174578,0_2px_6px_#0006]" />

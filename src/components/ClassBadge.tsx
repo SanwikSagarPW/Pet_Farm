@@ -2,7 +2,7 @@ import { classInfo } from '../game/content';
 import type { FeedClass } from '../game/types';
 import { Icon } from './Icons';
 
-const ICONS: Record<FeedClass, (p: { size?: number }) => React.ReactElement> = {
+export const CLASS_ICONS: Record<FeedClass, (p: { size?: number; style?: React.CSSProperties }) => React.ReactElement> = {
   STAPLE: (p) => <Icon.Heart {...p} />,
   SUITABLE: (p) => <Icon.Check {...p} />,
   LIMITED: (p) => <Icon.Little {...p} />,
@@ -12,7 +12,7 @@ const ICONS: Record<FeedClass, (p: { size?: number }) => React.ReactElement> = {
 /** Colour + icon + 2-word label, so the meaning is clear even before a child can read. */
 export function ClassBadge({ cls, size = 'md' }: { cls: FeedClass; size?: 'dot' | 'sm' | 'md' }) {
   const info = classInfo[cls];
-  const I = ICONS[cls];
+  const I = CLASS_ICONS[cls];
   if (size === 'dot')
     return (
       <span className="grid size-9 place-items-center rounded-full text-white shadow-sm" style={{ background: info.color }} role="img" aria-label={info.kidLabel}>
